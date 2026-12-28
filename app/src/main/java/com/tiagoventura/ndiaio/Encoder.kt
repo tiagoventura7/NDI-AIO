@@ -63,13 +63,22 @@ class Encoder(
             while (run) {
                 if (Native.sendNeedsKeyframe(sender)) keyframe()
                 val i = codec.dequeueOutputBuffer(info, 20_000)
+                if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    // SPS/PPS (e VPS) também vêm no formato; nem todos os codificadores os enviam num pacote à parte.
+                    val f = codec.outputFormat
+                    val all = listOf("csd-0", "csd-1").mapNotNull { k -> if (f.containsKey(k)) f.getByteBuffer(k) else null }
+                        .map { x -> ByteArray(x.remaining()).also { x.duplicate().get(it) } }
+                    if (all.isNotEmpty()) extra = all.reduce { a, x -> a + x }
+                }
                 if (i < 0) continue
                 val b: ByteBuffer? = codec.getOutputBuffer(i)
                 if (b != null && info.size > 0) {
                     if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                         extra = ByteArray(info.size).also { b.position(info.offset); b.get(it) }
                     } else {
-                        val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                        val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 || isKey(b, info.offset, info.size)
+                        if (seen++ < 3) Log.i("NDI-AIO", "pacote ${if (low) "proxy" else "main"} ${codec.name} flags=${info.flags} key=$key size=${info.size} " +
+                            "pts=${info.presentationTimeUs} extra=${extra?.size} " + (0 until minOf(40, info.size)).joinToString("") { "%02x".format(b.get(info.offset + it)) })
                         Native.sendCompressed(sender, b, info.offset, info.size, if (key) extra else null, hevc, low, key,
                             info.presentationTimeUs, w, h, fps * 1000, 1000)
                         bytes.addAndGet(info.size.toLong()); frames.incrementAndGet()
@@ -78,6 +87,16 @@ class Encoder(
                 codec.releaseOutputBuffer(i, false)
             }
         } catch (e: IllegalStateException) { Log.w("NDI-AIO", "encoder drain: $e") }
+    }
+
+    private var seen = 0
+    /** Procura uma fatia IDR nos primeiros NAL, para o caso de o codificador não assinalar o keyframe. */
+    private fun isKey(b: ByteBuffer, off: Int, size: Int): Boolean {
+        for (i in off until off + minOf(size, 512) - 4) if (b.get(i).toInt() == 0 && b.get(i + 1).toInt() == 0 && b.get(i + 2).toInt() == 1) {
+            val x = b.get(i + 3).toInt()
+            if (hevc) { if (x shr 1 and 63 in 16..21) return true } else if (x and 31 == 5) return true
+        }
+        return false
     }
 
     private var lastKey = 0L

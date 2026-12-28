@@ -68,6 +68,7 @@ def stream(tag, **p):
     f = last(r"envio fps=([\d.,]+) mbps=([\d.,]+)")
     check(f"{tag}: envia", bool(f) and float(f[0].replace(",", ".")) > 3, str(f))
     print(adb("shell", "cat /proc/net/tcp /proc/net/tcp6 | grep ' 0A '")[:900])
+    print("\n".join(x[33:400] for x in log().splitlines() if "pacote" in x or "encoder" in x or "proxy:" in x))
     a, b = host_recv(tag)
     check(f"{tag}: PC recebe vídeo", "video " in a or "video " in b)
     tap("Fontes"); time.sleep(6); shot(f"{tag}-4fontes")
