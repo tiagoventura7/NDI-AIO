@@ -1,0 +1,473 @@
+package com.tiagoventura.ndiaio
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.ImageFormat
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics as CC
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest as CR
+import android.hardware.camera2.params.MeteringRectangle
+import android.media.ImageReader
+import android.net.wifi.WifiManager
+import android.opengl.EGLSurface
+import android.opengl.GLES30
+import android.opengl.Matrix
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import android.util.Range
+import android.util.Size
+import android.view.Surface
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+data class Cam(
+    val id: String, val label: String, val front: Boolean, val zoom: Range<Float>, val ev: Range<Int>, val evStep: Float,
+    val minFocus: Float, val torch: Boolean, val orientation: Int, val active: Rect, val awb: List<Int>, val regions: Boolean,
+)
+
+data class Controls(
+    val zoom: Float = 1f, val ev: Int = 0, val focus: Float? = null, val awb: Int = CR.CONTROL_AWB_MODE_AUTO,
+    val lock: Boolean = false, val torch: Boolean = false, val mirror: Boolean = false, val mute: Boolean = false,
+)
+
+data class Live(
+    val cams: List<Cam> = emptyList(), val index: Int = 0, val open: Boolean = false, val capture: String = "",
+    val live: Boolean = false, val since: Long = 0, val source: String = "", val receivers: Int = 0,
+    val program: Boolean = false, val preview: Boolean = false, val fps: Float = 0f, val mbps: Float = 0f,
+    val level: Float = 0f, val mic: Boolean = false, val error: String? = null, val portrait: Boolean = false,
+) { val cam get() = cams.getOrNull(index) }
+
+/** Câmara → OpenGL → pré-visualização + NDI (HX por MediaCodec, ou UYVY para NDI High Bandwidth). */
+object Engine {
+    private const val TAG = "NDI-AIO"
+    val state = MutableStateFlow(Live())
+    val controls = MutableStateFlow(Controls())
+
+    private lateinit var ctx: Context
+    private val cm by lazy { ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager }
+    private val gl = Handler(HandlerThread("gl", android.os.Process.THREAD_PRIORITY_DISPLAY).apply { start() }.looper)
+    private val ch = Handler(HandlerThread("cam").apply { start() }.looper)
+
+    // --- só na thread gl ---
+    private var egl: Egl? = null
+    private lateinit var ext: Program
+    private lateinit var pack: Program
+    private var tex = 0
+    private var st: SurfaceTexture? = null
+    private var pv: EGLSurface? = null
+    private var pvW = 0; private var pvH = 0
+    private var out: Output? = null
+    private var camSize = Size(1920, 1080)
+    private var camOrient = 90; private var camFront = false
+    private val stm = FloatArray(16); private val mm = FloatArray(16); private val tm = FloatArray(16)
+
+    @Volatile var rotation = 0
+        set(v) { field = v; if (!state.value.live) state.update { it.copy(portrait = portraitNow()) } }
+
+    // --- só na thread cam ---
+    private var device: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var target: Surface? = null
+    private var gen = 0
+    private var fpsRange: Range<Int>? = null
+    private var regions: Array<MeteringRectangle>? = null
+
+    fun init(c: Context) { ctx = c }
+
+    // ===================== Câmaras =====================
+
+    private fun scan() {
+        if (state.value.cams.isNotEmpty()) return
+        val list = cm.cameraIdList.mapNotNull { id ->
+            runCatching {
+                val c = cm.getCameraCharacteristics(id)
+                val caps = c[CC.REQUEST_AVAILABLE_CAPABILITIES] ?: intArrayOf()
+                if (CC.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in caps) return@runCatching null
+                val f = c[CC.LENS_FACING]
+                val mm = runCatching {
+                    (c[CC.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]!!.first() * 36f / c[CC.SENSOR_INFO_PHYSICAL_SIZE]!!.width).roundToInt()
+                }.getOrNull()
+                val face = when (f) {
+                    CC.LENS_FACING_FRONT -> t("Frontal", "Front"); CC.LENS_FACING_BACK -> t("Traseira", "Back"); else -> "USB"
+                }
+                val zoom = if (Build.VERSION.SDK_INT >= 30) c[CC.CONTROL_ZOOM_RATIO_RANGE] else null
+                Cam(id, face + (mm?.let { " · $it mm" } ?: ""), f == CC.LENS_FACING_FRONT,
+                    zoom ?: Range(1f, c[CC.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM] ?: 1f),
+                    c[CC.CONTROL_AE_COMPENSATION_RANGE] ?: Range(0, 0), c[CC.CONTROL_AE_COMPENSATION_STEP]?.toFloat() ?: 0f,
+                    c[CC.LENS_INFO_MINIMUM_FOCUS_DISTANCE] ?: 0f, c[CC.FLASH_INFO_AVAILABLE] == true,
+                    c[CC.SENSOR_ORIENTATION] ?: 90, c[CC.SENSOR_INFO_ACTIVE_ARRAY_SIZE]!!,
+                    c[CC.CONTROL_AWB_AVAILABLE_MODES]?.toList() ?: listOf(1), (c[CC.CONTROL_MAX_REGIONS_AF] ?: 0) > 0)
+            }.onFailure { Log.w(TAG, "câmara $id: $it") }.getOrNull()
+        }
+        state.update { it.copy(cams = list) }
+    }
+
+    private fun pick(id: String): Pair<Size, Range<Int>?> {
+        val s = Store.now
+        val c = cm.getCameraCharacteristics(id)
+        val map = c[CC.SCALER_STREAM_CONFIGURATION_MAP]!!
+        val sizes = (map.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()).toList()
+        val wide = sizes.filter { abs(it.width * 9 - it.height * 16) <= it.height / 4 }.ifEmpty { sizes }
+        fun ok(z: Size) = map.getOutputMinFrameDuration(ImageFormat.PRIVATE, z).let { it == 0L || it <= 1_020_000_000L / s.fps }
+        val size = wide.filter { it.height >= s.height }.minByOrNull { it.height }
+            ?.let { z -> if (ok(z)) z else wide.filter { it.height >= 1080.coerceAtMost(s.height) && ok(it) }.maxByOrNull { it.height } ?: z }
+            ?: wide.maxByOrNull { it.height } ?: Size(1280, 720)
+        // Taxa fixa exata, senão a mais baixa que chegue (os fotogramas a mais são descartados).
+        val r = c[CC.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES]?.toList().orEmpty()
+        val range = r.firstOrNull { it.lower == s.fps && it.upper == s.fps }
+            ?: r.filter { it.upper >= s.fps }.sortedWith(compareBy({ it.upper }, { -it.lower })).firstOrNull()
+            ?: r.maxWithOrNull(compareBy({ it.upper }, { it.lower }))
+        return size to range
+    }
+
+    fun hasCamera() = ctx.checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    fun hasMic() = ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** (Re)abre a câmara atual com as definições em vigor. */
+    fun openCamera() {
+        if (!hasCamera()) return
+        ch.post {
+            try {
+                scan(); closeNow()
+                val cam = state.value.cam ?: run { fail(t("Nenhuma câmara encontrada", "No camera found")); return@post }
+                val (size, range) = pick(cam.id)
+                fpsRange = range
+                target = onGl { surface(cam, size) } ?: return@post
+                open(cam, size, ++gen)
+            } catch (e: Exception) { fail("${t("Erro na câmara", "Camera error")}: ${e.message}") }
+        }
+    }
+
+    fun closeCamera() { ch.post { closeNow() } }
+
+    private fun closeNow() {
+        gen++
+        runCatching { session?.close() }; session = null
+        runCatching { device?.close() }; device = null
+        state.update { it.copy(open = false) }
+    }
+
+    fun select(i: Int) {
+        state.update { it.copy(index = i) }
+        controls.update { it.copy(zoom = 1f, ev = 0, focus = null, lock = false, torch = false) }
+        regions = null
+        openCamera()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun open(cam: Cam, size: Size, g: Int) {
+        cm.openCamera(cam.id, object : CameraDevice.StateCallback() {
+            override fun onOpened(d: CameraDevice) {
+                if (g != gen) { d.close(); return }
+                device = d
+                @Suppress("DEPRECATION")
+                runCatching {
+                    d.createCaptureSession(listOf(target!!), object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(s: CameraCaptureSession) {
+                            if (g != gen) return
+                            session = s; apply()
+                            state.update { it.copy(open = true, error = null, capture = "${size.width}×${size.height} · ${fpsRange?.upper ?: "?"} fps") }
+                        }
+                        override fun onConfigureFailed(s: CameraCaptureSession) = fail(t("A câmara recusou esta resolução", "Camera rejected this resolution"))
+                    }, ch)
+                }.onFailure { fail("${it.message}") }
+            }
+            override fun onDisconnected(d: CameraDevice) { d.close(); if (g == gen) { device = null; session = null; state.update { it.copy(open = false) } } }
+            override fun onError(d: CameraDevice, e: Int) { d.close(); if (g == gen) { device = null; session = null; fail("${t("Erro na câmara", "Camera error")} ($e)") } }
+        }, ch)
+    }
+
+    private fun fail(m: String) { Log.w(TAG, m); state.update { it.copy(error = m) } }
+
+    fun set(f: (Controls) -> Controls) { controls.update(f); out?.mic?.muted = controls.value.mute; ch.post { apply() } }
+
+    private fun request(d: CameraDevice, cam: Cam): CR.Builder = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+        val c = controls.value; val s = Store.now
+        addTarget(target!!)
+        set(CR.CONTROL_MODE, CR.CONTROL_MODE_AUTO)
+        fpsRange?.let { set(CR.CONTROL_AE_TARGET_FPS_RANGE, it) }
+        if (Build.VERSION.SDK_INT >= 30) set(CR.CONTROL_ZOOM_RATIO, c.zoom.coerceIn(cam.zoom.lower, cam.zoom.upper))
+        else {
+            val z = c.zoom.coerceAtLeast(1f); val a = cam.active
+            val w = (a.width() / z / 2).toInt(); val h = (a.height() / z / 2).toInt()
+            set(CR.SCALER_CROP_REGION, Rect(a.width() / 2 - w, a.height() / 2 - h, a.width() / 2 + w, a.height() / 2 + h))
+        }
+        set(CR.CONTROL_AE_EXPOSURE_COMPENSATION, c.ev.coerceIn(cam.ev.lower, cam.ev.upper))
+        set(CR.CONTROL_AE_LOCK, c.lock)
+        set(CR.CONTROL_AWB_MODE, c.awb); set(CR.CONTROL_AWB_LOCK, c.lock)
+        if (s.antibanding) set(CR.CONTROL_AE_ANTIBANDING_MODE, CR.CONTROL_AE_ANTIBANDING_MODE_50HZ)
+        set(CR.CONTROL_VIDEO_STABILIZATION_MODE, if (s.stabilize) CR.CONTROL_VIDEO_STABILIZATION_MODE_ON else CR.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        set(CR.FLASH_MODE, if (c.torch) CR.FLASH_MODE_TORCH else CR.FLASH_MODE_OFF)
+        when {
+            c.focus != null && cam.minFocus > 0 -> { set(CR.CONTROL_AF_MODE, CR.CONTROL_AF_MODE_OFF); set(CR.LENS_FOCUS_DISTANCE, c.focus * cam.minFocus) }
+            cam.minFocus <= 0f && !cam.regions -> {}
+            regions != null || c.lock -> set(CR.CONTROL_AF_MODE, CR.CONTROL_AF_MODE_AUTO)
+            else -> set(CR.CONTROL_AF_MODE, CR.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+        }
+        regions?.let { set(CR.CONTROL_AF_REGIONS, it); set(CR.CONTROL_AE_REGIONS, it) }
+    }
+
+    private fun apply() {
+        val d = device ?: return; val s = session ?: return; val cam = state.value.cam ?: return
+        runCatching { s.setRepeatingRequest(request(d, cam).build(), null, ch) }.onFailure { Log.w(TAG, "request: $it") }
+    }
+
+    /** Toque para focar: x, y entre 0 e 1 na imagem pré-visualizada. */
+    fun tapFocus(x: Float, y: Float) = ch.post {
+        val d = device ?: return@post; val s = session ?: return@post; val cam = state.value.cam ?: return@post
+        // Imagem no ecrã → orientação natural do telemóvel → sensor
+        var u = if (controls.value.mirror != cam.front) 1 - x else x; var v = y
+        repeat(rotation) { val a = u; u = 1 - v; v = a }
+        if (cam.front) u = 1 - u
+        repeat(cam.orientation / 90) { val a = u; u = v; v = 1 - a }
+        val a = cam.active; val visible = a.width() * 9f / 16f
+        val cx = u * a.width(); val cy = a.height() / 2f + (v - .5f) * visible.coerceAtMost(a.height().toFloat())
+        val r = a.width() / 16
+        val rect = Rect((cx - r).toInt().coerceIn(0, a.width() - 1), (cy - r).toInt().coerceIn(0, a.height() - 1),
+            (cx + r).toInt().coerceIn(1, a.width()), (cy + r).toInt().coerceIn(1, a.height()))
+        regions = arrayOf(MeteringRectangle(rect, MeteringRectangle.METERING_WEIGHT_MAX - 1))
+        controls.update { it.copy(focus = null, lock = false) }
+        apply()
+        runCatching { s.capture(request(d, cam).apply { set(CR.CONTROL_AF_TRIGGER, CR.CONTROL_AF_TRIGGER_START) }.build(), null, ch) }
+        ch.removeCallbacks(refocus); ch.postDelayed(refocus, 5000)
+    }
+    private val refocus = Runnable { if (!controls.value.lock) { regions = null; apply() } }
+
+    // ===================== OpenGL =====================
+
+    private fun <T> onGl(f: () -> T): T? {
+        var r: T? = null; var err: Throwable? = null; val l = CountDownLatch(1)
+        gl.post { try { r = f() } catch (e: Throwable) { err = e } finally { l.countDown() } }
+        if (!l.await(5, TimeUnit.SECONDS)) return null
+        err?.let { throw it }
+        return r
+    }
+
+    private fun ensureGl(): Egl = egl ?: Egl().also {
+        egl = it
+        ext = Program(Program.EXTERNAL); pack = Program(Program.PACK)
+        tex = externalTexture()
+    }
+
+    private var stSurface: Surface? = null
+    private fun surface(cam: Cam, size: Size): Surface {
+        ensureGl().current(null)
+        stSurface?.release(); st?.release()
+        GLES30.glDeleteTextures(1, intArrayOf(tex), 0); tex = externalTexture()
+        camSize = size; camOrient = cam.orientation; camFront = cam.front
+        val s = SurfaceTexture(tex).apply {
+            setDefaultBufferSize(size.width, size.height)
+            setOnFrameAvailableListener({ x -> if (x === st) frame() }, gl)
+        }
+        st = s
+        return Surface(s).also { stSurface = it }
+    }
+
+    fun setPreview(s: Surface?, w: Int, h: Int) {
+        runCatching {
+            onGl {
+                val e = ensureGl()
+                e.destroy(pv); pv = null
+                if (s != null) { pv = e.window(s); pvW = w; pvH = h; pv?.let { e.current(it); e.swapNoWait() } }
+            }
+        }.onFailure { fail("OpenGL: ${it.message}") }
+    }
+    fun resizePreview(w: Int, h: Int) { gl.post { pvW = w; pvH = h } }
+
+    /** Matriz que leva as coordenadas da saída (direita, sem espelho) às da textura da câmara. */
+    private fun matrix(w: Int, h: Int): FloatArray {
+        val rot = rotation
+        val swap = (camOrient % 180 == 90) != (rot % 2 == 1)
+        val cw = (if (swap) camSize.height else camSize.width).toFloat(); val chh = (if (swap) camSize.width else camSize.height).toFloat()
+        val ca = cw / chh; val oa = w.toFloat() / h
+        val sx = if (oa < ca) oa / ca else 1f; val sy = if (oa > ca) ca / oa else 1f
+        val flip = if (camFront != controls.value.mirror) -1f else 1f
+        Matrix.setIdentityM(tm, 0)
+        Matrix.translateM(tm, 0, .5f, .5f, 0f)
+        Matrix.rotateM(tm, 0, -90f * rot, 0f, 0f, 1f)
+        Matrix.scaleM(tm, 0, sx * flip, sy, 1f)
+        Matrix.translateM(tm, 0, -.5f, -.5f, 0f)
+        Matrix.multiplyMM(mm, 0, stm, 0, tm, 0)
+        return mm
+    }
+
+    private fun portraitNow() = ((state.value.cam?.orientation ?: 90) % 180 == 90) == (rotation % 2 == 0)
+
+    private fun frame() {
+        val e = egl ?: return; val s = st ?: return
+        e.current(null)
+        runCatching { s.updateTexImage() }.onFailure { return }
+        s.getTransformMatrix(stm)
+        val ts = s.timestamp
+        out?.let { o ->
+            if (o.due(ts)) try { o.draw(e, ts) } catch (x: Exception) { Log.w(TAG, "saída: $x") }
+        }
+        pv?.let { p ->
+            e.current(p)
+            GLES30.glViewport(0, 0, pvW, pvH)
+            ext.draw(OES_TARGET, tex, matrix(pvW, pvH))
+            e.swap(p)
+        }
+    }
+
+    // ===================== Emissão =====================
+
+    private class Output(val sender: Long, val s: Settings, val w: Int, val h: Int) {
+        var main: Encoder? = null; var proxy: Encoder? = null; var reader: ImageReader? = null
+        var hi: EGLSurface? = null; var lo: EGLSurface? = null
+        var mic: Mic? = null
+        val sent = AtomicLong()
+        private var next = 0L; private var n = 0
+        val lw = if (w > h) 640 else 360; val lh = if (w > h) 360 else 640
+        val each = if (s.fps > 30) 2 else 1
+
+        fun due(ts: Long): Boolean {
+            val step = 1_000_000_000L / s.fps
+            if (next != 0L && ts < next - step * 3 / 10 && next - ts < step * 4) return false
+            next = if (next == 0L || ts - next > step * 2 || next - ts >= step * 4) ts + step else next + step
+            return true
+        }
+
+        fun draw(e: Egl, ts: Long) {
+            hi?.let {
+                e.current(it)
+                if (reader != null) {
+                    GLES30.glViewport(0, 0, w / 2, h)
+                    pack.draw(OES_TARGET, tex, matrix(w, h)) { with(Program) { matrix(h); f("px", 1f / w) } }
+                } else {
+                    GLES30.glViewport(0, 0, w, h)
+                    ext.draw(OES_TARGET, tex, matrix(w, h))
+                }
+                e.time(it, ts); e.swap(it)
+            }
+            lo?.let {
+                if (n++ % each == 0) {
+                    e.current(it); GLES30.glViewport(0, 0, lw, lh)
+                    ext.draw(OES_TARGET, tex, matrix(lw, lh)); e.time(it, ts); e.swap(it)
+                }
+            }
+        }
+    }
+
+    private val sendThread by lazy { Handler(HandlerThread("ndi-send", android.os.Process.THREAD_PRIORITY_DISPLAY).apply { start() }.looper) }
+    private var wake: PowerManager.WakeLock? = null
+    private var wifi: WifiManager.WifiLock? = null
+
+    fun start() { gl.post { startNow() } }
+
+    private fun startNow() {
+        if (out != null || !state.value.open) return
+        val e = ensureGl(); val s = Store.now
+        if (!Ndi.acquire()) { fail("NDI: ${Ndi.error}"); return }
+        val h = Native.sendCreate(s.sourceName.trim().ifEmpty { "Camera" }, s.groups.list())
+        if (h == 0L) { Ndi.release(); fail(t("Não foi possível criar a fonte NDI", "Could not create the NDI source")); return }
+        val port = portraitNow()
+        val o = Output(h, s, if (port) s.height else s.width, if (port) s.width else s.height)
+        try {
+            if (s.format == Format.FULL) {
+                o.reader = ImageReader.newInstance(o.w / 2, o.h, PixelFormat.RGBA_8888, 3).apply {
+                    setOnImageAvailableListener({ r ->
+                        r.acquireLatestImage()?.use { i ->
+                            val p = i.planes[0]
+                            Native.sendUyvy(h, p.buffer, o.w, o.h, p.rowStride, s.fps * 1000, 1000)
+                            o.sent.incrementAndGet()
+                        }
+                    }, sendThread)
+                }
+                o.hi = e.window(o.reader!!.surface)
+            } else {
+                val hevc = s.format == Format.HEVC
+                o.main = Encoder(h, hevc, false, o.w, o.h, s.fps, s.bitrate)
+                o.hi = e.window(o.main!!.surface)
+                // A versão reduzida serve os recetores em baixa largura de banda (multiview, pré-visualização).
+                if (s.proxy) runCatching {
+                    o.proxy = Encoder(h, hevc, true, o.lw, o.lh, s.fps / o.each, 1_000_000)
+                    o.lo = e.window(o.proxy!!.surface)
+                }.onFailure { Log.w(TAG, "proxy: $it") }
+            }
+            checkNotNull(o.hi) { "EGL" }
+        } catch (x: Exception) {
+            free(o, e)
+            fail("${t("O telemóvel não suporta este formato", "This phone does not support this format")}: ${s.format.label} ${s.height}p${s.fps}")
+            return
+        }
+        if (hasMic()) o.mic = Mic(ctx, h, s).also { it.muted = controls.value.mute }
+        out = o
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ndiaio:live").apply { setReferenceCounted(false); acquire(12 * 3600_000L) }
+        @Suppress("DEPRECATION")
+        wifi = (ctx.getSystemService(Context.WIFI_SERVICE) as WifiManager).createWifiLock(
+            if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ndiaio:live")
+            .apply { setReferenceCounted(false); runCatching { acquire() } }
+        state.update {
+            it.copy(live = true, since = SystemClock.elapsedRealtime(), error = null, mic = o.mic?.ok == true,
+                source = String(Native.sendName(h)).substringBefore('\t'), fps = 0f, mbps = 0f)
+        }
+        Log.i(TAG, "NO AR ${state.value.source} ${o.w}x${o.h} ${s.format}")
+        StreamService.start(ctx)
+        last = SystemClock.elapsedRealtime(); lastF = 0; lastB = 0
+        gl.postDelayed(stats, 250)
+    }
+
+    private var last = 0L; private var lastF = 0L; private var lastB = 0L
+    private val stats = object : Runnable {
+        private var i = 0
+        override fun run() {
+            val o = out ?: return
+            val x = Native.sendStatus(o.sender)
+            state.update { it.copy(receivers = x and 0xffff, program = x shr 16 and 1 == 1, preview = x shr 17 and 1 == 1, level = o.mic?.level ?: 0f) }
+            if (++i % 10 == 0) {
+                val now = SystemClock.elapsedRealtime(); val dt = (now - last) / 1000f
+                val f = o.main?.frames?.get() ?: o.sent.get()
+                val b = (o.main?.bytes?.get() ?: 0) + (o.proxy?.bytes?.get() ?: 0)
+                state.update { it.copy(fps = (f - lastF) / dt, mbps = (b - lastB) * 8 / dt / 1e6f) }
+                last = now; lastF = f; lastB = b
+                if (i % 50 == 0) Log.i(TAG, "envio fps=%.1f mbps=%.1f recetores=%d".format(state.value.fps, state.value.mbps, state.value.receivers))
+            }
+            gl.postDelayed(this, 100)
+        }
+    }
+
+    fun stop() { gl.post { stopNow() } }
+
+    private fun stopNow() {
+        val o = out ?: return
+        out = null
+        gl.removeCallbacks(stats)
+        egl?.let { free(o, it) }
+        runCatching { wake?.release() }; runCatching { wifi?.release() }
+        state.update { it.copy(live = false, receivers = 0, program = false, preview = false, fps = 0f, mbps = 0f, level = 0f, portrait = portraitNow()) }
+        StreamService.stop(ctx)
+        onStopped?.invoke()
+    }
+    /** Chamado depois de parar, para fechar a câmara se a app estiver em segundo plano. */
+    var onStopped: (() -> Unit)? = null
+
+    private fun free(o: Output, e: Egl) {
+        o.mic?.stop()
+        e.destroy(o.hi); e.destroy(o.lo)
+        o.main?.stop(); o.proxy?.stop()
+        o.reader?.let { r ->
+            r.setOnImageAvailableListener(null, null)
+            val l = CountDownLatch(1); sendThread.post { l.countDown() }; l.await(2, TimeUnit.SECONDS)
+            r.close()
+        }
+        Native.sendDestroy(o.sender)
+        Ndi.release()
+    }
+}

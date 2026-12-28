@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.18)
+project(ndiaio CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_library(ndiaio SHARED bridge.cpp)
+target_compile_options(ndiaio PRIVATE -O2 -Wall)
+target_link_options(ndiaio PRIVATE -Wl,-z,max-page-size=16384)
+target_link_libraries(ndiaio log dl GLESv3)

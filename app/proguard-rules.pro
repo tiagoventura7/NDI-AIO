@@ -1,0 +1,2 @@
+-keep class com.tiagoventura.ndiaio.Native { *; }
+-dontwarn me.walkerknapp.**
