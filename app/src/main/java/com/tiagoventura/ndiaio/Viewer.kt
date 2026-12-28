@@ -34,6 +34,8 @@ class Viewer(private val src: Source, private val low: Boolean) {
     val state = MutableStateFlow(View())
     @Volatile var mute = false
     @Volatile var fill = false
+    /** Saída de som escolhida (null = a que o Android estiver a usar, incluindo USB). */
+    @Volatile var output: android.media.AudioDeviceInfo? = null
     @Volatile private var run = true
     private val jobs = ConcurrentLinkedQueue<() -> Unit>()
 
@@ -243,6 +245,7 @@ class Viewer(private val src: Source, private val low: Boolean) {
         @Volatile var desc = ""
         private var track: AudioTrack? = null
         private var rate = 0
+        private var dest: android.media.AudioDeviceInfo? = null
         private var aac: MediaCodec? = null
         private val bi = MediaCodec.BufferInfo()
         private val th = Thread({ runCatching { loop() }.onFailure { Log.w("NDI-AIO", "som: $it") } }, "viewer-audio").apply { start() }
@@ -263,7 +266,10 @@ class Viewer(private val src: Source, private val low: Boolean) {
 
         private fun play(pcm: FloatArray, n: Int, r: Int) {
             if (mute) pcm.fill(0f, 0, n * 2)
-            out(r)?.write(pcm, 0, n * 2, AudioTrack.WRITE_NON_BLOCKING)
+            val fresh = rate != r || track == null
+            val tr = out(r) ?: return
+            if (fresh || dest?.id != output?.id) { dest = output; tr.preferredDevice = dest }
+            tr.write(pcm, 0, n * 2, AudioTrack.WRITE_NON_BLOCKING)
         }
 
         private fun loop() {

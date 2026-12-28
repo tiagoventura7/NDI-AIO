@@ -49,7 +49,7 @@ data class Live(
     val cams: List<Cam> = emptyList(), val index: Int = 0, val open: Boolean = false, val capture: String = "",
     val live: Boolean = false, val since: Long = 0, val source: String = "", val receivers: Int = 0,
     val program: Boolean = false, val preview: Boolean = false, val fps: Float = 0f, val mbps: Float = 0f,
-    val level: Float = 0f, val mic: Boolean = false, val error: String? = null, val portrait: Boolean = false,
+    val level: Float = 0f, val mic: Boolean = false, val micName: String = "", val micUsb: Boolean = false, val error: String? = null, val portrait: Boolean = false,
 ) { val cam get() = cams.getOrNull(index) }
 
 /** Câmara → OpenGL → pré-visualização + NDI (HX por MediaCodec, ou UYVY para NDI High Bandwidth). */
@@ -88,7 +88,7 @@ object Engine {
     private var fpsRange: Range<Int>? = null
     private var regions: Array<MeteringRectangle>? = null
 
-    fun init(c: Context) { ctx = c }
+    fun init(c: Context) { ctx = c; AudioDevices.init(c) { syncAudio() } }
 
     // ===================== Câmaras =====================
 
@@ -161,6 +161,7 @@ object Engine {
         runCatching { session?.close() }; session = null
         runCatching { device?.close() }; device = null
         state.update { it.copy(open = false) }
+        syncAudio()
     }
 
     fun select(i: Int) {
@@ -182,6 +183,7 @@ object Engine {
                         override fun onConfigured(s: CameraCaptureSession) {
                             if (g != gen) return
                             session = s; apply()
+                            syncAudio()
                             state.update { it.copy(open = true, error = null, capture = "${size.width}×${size.height} · ${fpsRange?.upper ?: "?"} fps") }
                         }
                         override fun onConfigureFailed(s: CameraCaptureSession) = fail(t("A câmara recusou esta resolução", "Camera rejected this resolution"))
@@ -195,7 +197,7 @@ object Engine {
 
     private fun fail(m: String) { Log.w(TAG, m); state.update { it.copy(error = m) } }
 
-    fun set(f: (Controls) -> Controls) { controls.update(f); out?.mic?.muted = controls.value.mute; ch.post { apply() } }
+    fun set(f: (Controls) -> Controls) { controls.update(f); mic?.muted = controls.value.mute; ch.post { apply() } }
 
     private fun request(d: CameraDevice, cam: Cam): CR.Builder = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
         val c = controls.value; val s = Store.now
@@ -213,7 +215,7 @@ object Engine {
         set(CR.CONTROL_AWB_MODE, c.awb); set(CR.CONTROL_AWB_LOCK, c.lock)
         if (s.antibanding) set(CR.CONTROL_AE_ANTIBANDING_MODE, CR.CONTROL_AE_ANTIBANDING_MODE_50HZ)
         set(CR.CONTROL_VIDEO_STABILIZATION_MODE, if (s.stabilize) CR.CONTROL_VIDEO_STABILIZATION_MODE_ON else CR.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-        set(CR.FLASH_MODE, if (c.torch) CR.FLASH_MODE_TORCH else CR.FLASH_MODE_OFF)
+        set(CR.FLASH_MODE, if (c.torch || s.tallyLight && cam.torch && state.value.program) CR.FLASH_MODE_TORCH else CR.FLASH_MODE_OFF)
         when {
             c.focus != null && cam.minFocus > 0 -> { set(CR.CONTROL_AF_MODE, CR.CONTROL_AF_MODE_OFF); set(CR.LENS_FOCUS_DISTANCE, c.focus * cam.minFocus) }
             cam.minFocus <= 0f && !cam.regions -> {}
@@ -327,12 +329,47 @@ object Engine {
         }
     }
 
+    // ===================== Som =====================
+
+    private val ah = Handler(HandlerThread("audio").apply { start() }.looper)
+    @Volatile private var mic: Mic? = null
+    private var micFor: Any? = null
+    private var audioTo = 0L
+
+    /** Chamar quando muda a entrada, o ganho, os canais ou os aparelhos ligados. Pode trocar-se durante a emissão. */
+    fun syncAudio() { ah.removeCallbacks(audioJob); ah.postDelayed(audioJob, 150) }
+    private val audioJob = Runnable { syncMic() }
+
+    private fun syncMic() {
+        val wanted = hasMic() && (state.value.open || state.value.live || out != null)
+        val s = Store.now
+        val dev = AudioDevices.input(s.mic)
+        val key = listOf(dev?.id, s.channels)
+        if (!wanted || mic == null || mic?.ok != true || micFor != key) {
+            mic?.stop(); mic = null; micFor = null
+            if (wanted) {
+                mic = Mic(ctx, dev, s.channels).also { it.muted = controls.value.mute; it.route(audioTo) }; micFor = key
+                Log.i(TAG, "som: ${mic?.name} usb=${mic?.usb} ok=${mic?.ok} canais=${s.channels}")
+            }
+        }
+        mic?.gainDb = s.gainDb
+        state.update { it.copy(mic = mic?.ok == true, micName = mic?.name ?: "", micUsb = mic?.usb == true, level = 0f) }
+        ah.removeCallbacks(meter); if (mic?.ok == true) ah.post(meter)
+    }
+    private val meter = object : Runnable {
+        override fun run() {
+            val m = mic ?: return
+            if (!m.ok) { syncAudio(); return } // aparelho desligado: volta a escolher
+            state.update { it.copy(level = m.level) }
+            ah.postDelayed(this, 80)
+        }
+    }
+
     // ===================== Emissão =====================
 
     private class Output(val sender: Long, val s: Settings, val w: Int, val h: Int) {
         var main: Encoder? = null; var proxy: Encoder? = null; var reader: ImageReader? = null
         var hi: EGLSurface? = null; var lo: EGLSurface? = null
-        var mic: Mic? = null
         val sent = AtomicLong()
         private var next = 0L; private var n = 0
         val lw = if (w > h) 640 else 360; val lh = if (w > h) 360 else 640
@@ -420,8 +457,8 @@ object Engine {
             fail("${t("O telemóvel não suporta este formato", "This phone does not support this format")}: ${s.format.label} ${s.height}p${s.fps}")
             return
         }
-        if (hasMic()) o.mic = Mic(ctx, h, s).also { it.muted = controls.value.mute }
         out = o
+        ah.post { audioTo = h; mic?.route(h); syncMic() }
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ndiaio:live").apply { setReferenceCounted(false); acquire(12 * 3600_000L) }
         @Suppress("DEPRECATION")
@@ -429,7 +466,7 @@ object Engine {
             if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ndiaio:live")
             .apply { setReferenceCounted(false); runCatching { acquire() } }
         state.update {
-            it.copy(live = true, since = SystemClock.elapsedRealtime(), error = null, mic = o.mic?.ok == true,
+            it.copy(live = true, since = SystemClock.elapsedRealtime(), error = null,
                 source = String(Native.sendName(h)).substringBefore('\t'), fps = 0f, mbps = 0f)
         }
         Log.i(TAG, "NO AR ${state.value.source} ${o.w}x${o.h} ${s.format}")
@@ -444,7 +481,9 @@ object Engine {
         override fun run() {
             val o = out ?: return
             val x = Native.sendStatus(o.sender)
-            state.update { it.copy(receivers = x and 0xffff, program = x shr 16 and 1 == 1, preview = x shr 17 and 1 == 1, level = o.mic?.level ?: 0f) }
+            val was = state.value.program
+            state.update { it.copy(receivers = x and 0xffff, program = x shr 16 and 1 == 1, preview = x shr 17 and 1 == 1) }
+            if (Store.now.tallyLight && was != state.value.program) ch.post { apply() }
             if (++i % 10 == 0) {
                 val now = SystemClock.elapsedRealtime(); val dt = (now - last) / 1000f
                 val f = o.main?.frames?.get() ?: o.sent.get()
@@ -465,7 +504,8 @@ object Engine {
         gl.removeCallbacks(stats)
         egl?.let { free(o, it) }
         runCatching { wake?.release() }; runCatching { wifi?.release() }
-        state.update { it.copy(live = false, receivers = 0, program = false, preview = false, fps = 0f, mbps = 0f, level = 0f, portrait = portraitNow()) }
+        state.update { it.copy(live = false, receivers = 0, program = false, preview = false, fps = 0f, mbps = 0f, portrait = portraitNow()) }
+        if (Store.now.tallyLight) ch.post { apply() }
         StreamService.stop(ctx)
         onStopped?.invoke()
     }
@@ -473,7 +513,10 @@ object Engine {
     var onStopped: (() -> Unit)? = null
 
     private fun free(o: Output, e: Egl) {
-        o.mic?.stop()
+        // O som deixa de usar o emissor antes de este ser destruído.
+        val quiet = CountDownLatch(1)
+        ah.post { audioTo = 0; mic?.route(0); quiet.countDown() }
+        quiet.await(3, TimeUnit.SECONDS)
         e.destroy(o.hi); e.destroy(o.lo)
         o.main?.stop(); o.proxy?.stop()
         o.reader?.let { r ->

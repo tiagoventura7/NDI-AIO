@@ -98,6 +98,9 @@ fun ViewerScreen(src: Source, close: () -> Unit) {
     DisposableEffect(v) { onDispose { v.close() } }
     LaunchedEffect(v, mute) { v.mute = mute }
     LaunchedEffect(v, set.viewerFill) { v.fill = set.viewerFill; v.redraw() }
+    val outs by AudioDevices.outputs.collectAsState()
+    var outMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(v, outs, set.output) { v.output = AudioDevices.output(set.output) }
     LaunchedEffect(v, tally) { v.command { Native.recvTally(it, tally == 1, tally == 2) } }
     val act = LocalContext.current as Activity
     DisposableEffect(hud) {
@@ -135,6 +138,14 @@ fun ViewerScreen(src: Source, close: () -> Unit) {
                 if (ptz && st.ptz) Ptz(v)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Btn(if (mute) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, t("Som", "Sound"), !mute) { mute = !mute }
+                    Box {
+                        Btn(Icons.Rounded.Headphones, t("Saída", "Output"), set.output.isNotEmpty()) { outMenu = true }
+                        DropdownMenu(outMenu, { outMenu = false }) {
+                            (listOf("" to "Auto") + outs.map { AudioDevices.key(it) to AudioDevices.label(it) }).forEach { (k, n) ->
+                                DropdownMenuItem({ Text(n, color = if (k == set.output) Accent else Color.White) }, { Store.edit { it.copy(output = k) }; outMenu = false })
+                            }
+                        }
+                    }
                     Btn(Icons.Rounded.Speed, t("Proxy", "Proxy"), set.viewerLow) { Store.edit { it.copy(viewerLow = !it.viewerLow) } }
                     Btn(Icons.Rounded.AspectRatio, t("Encher", "Fill"), set.viewerFill) { Store.edit { it.copy(viewerFill = !it.viewerFill) } }
                     Btn(Icons.Rounded.RadioButtonChecked, when (tally) { 1 -> "Program"; 2 -> "Preview"; else -> "Tally" }, tally > 0, if (tally == 1) Red else Green) { tally = (tally + 1) % 3 }

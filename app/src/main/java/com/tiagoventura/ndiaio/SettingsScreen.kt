@@ -57,7 +57,7 @@ fun SettingsScreen() {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().imePadding().padding(16.dp, 12.dp)) {
         Text(t("Definições", "Settings"), fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        if (!free) Text(t("Para a emissão para alterar o vídeo, o áudio e a rede.", "Stop streaming to change video, audio and network."), color = Color(0xFFF4A300), fontSize = 13.sp)
+        if (!free) Text(t("Para a emissão para alterar o vídeo e a rede.", "Stop streaming to change video and network."), color = Color(0xFFF4A300), fontSize = 13.sp)
 
         section(t("FONTE", "SOURCE")) {
             field(t("Nome da câmara", "Camera name"), s.sourceName) { v -> Store.edit { it.copy(sourceName = v) } }
@@ -82,13 +82,19 @@ fun SettingsScreen() {
             toggle(t("Evitar cintilação (50 Hz)", "Anti-flicker (50 Hz)"), null, s.antibanding) { v -> cam { it.copy(antibanding = v) } }
         }
         section(t("ÁUDIO", "AUDIO")) {
-            val mics = remember { Mic.inputs(ctx) }
-            choice(t("Entrada", "Input"), listOf(0 to "Auto") + mics.map { it.id to Mic.label(it) }, s.micId) { v -> Store.edit { it.copy(micId = v) } }
-            toggle(t("Estéreo", "Stereo"), null, s.stereo) { v -> Store.edit { it.copy(stereo = v) } }
+            val mics by AudioDevices.inputs.collectAsState()
+            choice(t("Entrada", "Input"), listOf("" to "Auto") + mics.map { AudioDevices.key(it) to AudioDevices.label(it) }, s.mic, true) { v -> Store.edit { it.copy(mic = v) }; Engine.syncAudio() }
+            Text(t("Em Auto, a app usa a placa ou o microfone USB assim que o ligares.", "In Auto, the app uses the USB interface or mic as soon as you plug it in."), color = Dim, fontSize = 12.sp, lineHeight = 16.sp)
+            choice(t("Canais", "Channels"), channelNames(), s.channels, true) { v -> Store.edit { it.copy(channels = v) }; Engine.syncAudio() }
             Column {
                 Text(t("Ganho", "Gain") + " %+d dB".format(s.gainDb), fontSize = 14.sp)
-                Slider(s.gainDb.toFloat(), { v -> Store.edit { it.copy(gainDb = Math.round(v)) } }, valueRange = -20f..20f, enabled = free)
+                Slider(s.gainDb.toFloat(), { v -> Store.edit { it.copy(gainDb = Math.round(v)) }; Engine.syncAudio() }, valueRange = -20f..20f)
             }
+        }
+        section("TALLY") {
+            Text(t("Vermelho em Program, verde em Preview. Vem do programa que recebe a câmara (vMix, OBS, TriCaster, Studio Monitor).",
+                "Red for Program, green for Preview. Comes from the software receiving the camera (vMix, OBS, TriCaster, Studio Monitor)."), color = Dim, fontSize = 12.sp, lineHeight = 16.sp)
+            toggle(t("Acender o flash em Program", "Turn the flash on in Program"), t("Avisa quem está à frente da câmara traseira", "Tells whoever is in front of the rear camera"), s.tallyLight, true) { v -> Store.edit { it.copy(tallyLight = v) }; Engine.set { it } }
         }
         section(t("REDE", "NETWORK")) {
             field(t("Endereços IP extra", "Extra IP addresses"), s.ips, "192.168.1.20, 192.168.2.5") { v -> Store.edit { it.copy(ips = v) } }

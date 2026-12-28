@@ -45,6 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 val Bg = Color(0xFF0B0D10); val Panel = Color(0xFF161A20); val Line = Color(0xFF2A303A)
 val Accent = Color(0xFF4CC9F0); val Red = Color(0xFFE5383B); val Green = Color(0xFF38B000); val Dim = Color(0xFF9AA4B2)
@@ -101,6 +104,7 @@ class MainActivity : ComponentActivity() {
 fun Root(a: MainActivity) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var viewing by remember { mutableStateOf<Source?>(null) }
+    val set by Store.flow.collectAsState()
     var black by remember { mutableStateOf(false) }
     val live by Engine.state.collectAsState()
     var granted by remember { mutableStateOf(Engine.hasCamera()) }
@@ -130,6 +134,14 @@ fun Root(a: MainActivity) {
         Triple(t("Fontes", "Sources"), Icons.Rounded.Cast, 1),
         Triple(t("Definições", "Settings"), Icons.Rounded.Settings, 2),
     )
+    val full = tab == 0 && granted && set.full
+    DisposableEffect(full) {
+        val c = WindowCompat.getInsetsController(a.window, a.window.decorView)
+        c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (full) c.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose { c.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+    if (full) { FullCamera({ black = true }) { tab = it }; return }
     val content: @Composable () -> Unit = {
         when (tab) {
             0 -> CameraScreen(granted, ::request) { black = true }

@@ -1,5 +1,5 @@
 """Percorre a app no emulador e valida-a contra um NDI independente no PC (Linux)."""
-import os, re, subprocess as sp, sys, time, threading
+import shutil, os, re, subprocess as sp, sys, time, threading
 PKG = "com.tiagoventura.ndiaio"; os.makedirs("shots", exist_ok=True); bad = []
 
 def sh(*a, t=60):
@@ -53,6 +53,7 @@ adb("shell", "settings put system accelerometer_rotation 0; settings put system 
 # Só TCP: a rede do emulador (NAT) não deixa passar o UDP do NDI
 os.makedirs("cfg", exist_ok=True); open("cfg/ndi-config.v1.json", "w").write('{"ndi":{"rudp":{"send":{"enable":false},"recv":{"enable":false}},"unicast":{"send":{"enable":false},"recv":{"enable":false}}}}')
 os.environ["NDI_CONFIG_DIR"] = os.path.abspath("cfg")
+adb("shell", "wm size 1080x2340; wm density 450"); time.sleep(3) # como o S25 Ultra
 send = sp.Popen(["./ndi_host", "send", "Barras Teste"], stdout=open("send.log", "w"))
 def host_recv(tag, port=5961):
     adb("forward", f"tcp:{port+1000}", f"tcp:{port}")
@@ -93,8 +94,20 @@ if tap("Barras Teste"):
     tap("Tally"); time.sleep(3); shot("pc-3tally"); tap("Proxy"); time.sleep(8); shot("pc-4proxy"); print(last(r"receção View\((.*)\)"))
     print(open("send.log").read()[-120:])
 adb("reverse", "--remove-all")
-# Rotação física: o telemóvel virtual roda mesmo, com o acelerómetro
+# Ecrã inteiro, tally e som
+print("\n===== ecrã inteiro", flush=True)
 adb("shell", "settings put system accelerometer_rotation 1")
+prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264")
+launch(); print("\n".join(l[33:300] for l in log().splitlines() if "som:" in l or "entradas" in l)); shot("n1-reduzido"); check("som ativo antes de emitir", "ok=true" in log())
+tap("Áudio"); time.sleep(1); shot("n2-audio"); tap("Ecrã inteiro"); time.sleep(3); shot("n3-inteiro")
+tap("Áudio"); time.sleep(1); shot("n4-inteiro-audio"); tap("Só canal 1"); tap("Áudio"); check("troca de canais", "canais=1" in log())
+tap("Iniciar emissão"); time.sleep(8); host_recv("n5"); shutil.copy("shots/n5-3recetor.png", "shots/n5-tally.png")
+tap("Encher ecrã"); time.sleep(2); shot("n6-encher"); tap("Encher ecrã"); tap("Esconder comandos"); time.sleep(1); shot("n7-limpo"); adb("shell", "input tap 500 1100"); time.sleep(1)
+check("os comandos voltam", tap("Parar emissão", must=False)); adb("emu", "rotate"); time.sleep(5); shot("n8-horizontal"); tap("Zoom"); time.sleep(1); shot("n9-horizontal-zoom")
+tap("Iniciar emissão"); time.sleep(6); host_recv("n10"); tap("Definições"); time.sleep(1); shot("n11-definicoes"); tap("Câmara"); time.sleep(3); tap("Reduzido"); time.sleep(3); shot("n12-reduzido"); tap("Parar emissão")
+for _ in range(3): adb("emu", "rotate"); time.sleep(2)
+check("ecrã inteiro: sem falhas", "FATAL" not in log())
+# Rotação física: o telemóvel virtual roda mesmo, com o acelerómetro
 for k in range(1, 4):
     adb("emu", "rotate"); time.sleep(3)
     prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="FULL"); launch(); time.sleep(4); shot(f"rot{k}")

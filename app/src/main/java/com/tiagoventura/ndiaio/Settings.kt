@@ -21,8 +21,12 @@ data class Settings(
     val proxy: Boolean = true,
     val stabilize: Boolean = false,
     val antibanding: Boolean = true, // 50 Hz
-    val stereo: Boolean = true,
-    val micId: Int = 0,              // 0 = automático
+    val channels: Int = 0,           // 0 = estéreo, 1 = só canal 1, 2 = só canal 2, 3 = soma 1+2
+    val mic: String = "",            // vazio = automático (prefere USB)
+    val output: String = "",
+    val full: Boolean = false,
+    val fullFill: Boolean = false,
+    val tallyLight: Boolean = false,
     val gainDb: Int = 0,
     val groups: String = "",
     val ips: String = "",
@@ -60,8 +64,9 @@ object Store {
             runCatching { Format.valueOf(p.getString("format", "")!!) }.getOrDefault(d.format),
             p.getInt("height", d.height), p.getInt("fps", d.fps), p.getInt("mbps", d.mbps),
             p.getBoolean("proxy", d.proxy), p.getBoolean("stabilize", d.stabilize),
-            p.getBoolean("antibanding", d.antibanding), p.getBoolean("stereo", d.stereo),
-            p.getInt("mic", 0), p.getInt("gain", 0),
+            p.getBoolean("antibanding", d.antibanding), p.getInt("channels", 0),
+            p.getString("micKey", "")!!, p.getString("output", "")!!,
+            p.getBoolean("full", false), p.getBoolean("fullFill", false), p.getBoolean("tallyLight", false), p.getInt("gain", 0),
             p.getString("groups", "")!!, p.getString("ips", "")!!, p.getString("discovery", "")!!,
             p.getString("vendorName", "")!!, p.getString("vendorId", "")!!,
             p.getBoolean("viewerLow", false), p.getBoolean("viewerFill", false),
@@ -75,8 +80,10 @@ object Store {
             .putString("source", s.sourceName).putString("machine", s.machine).putString("format", s.format.name)
             .putInt("height", s.height).putInt("fps", s.fps).putInt("mbps", s.mbps)
             .putBoolean("proxy", s.proxy).putBoolean("stabilize", s.stabilize)
-            .putBoolean("antibanding", s.antibanding).putBoolean("stereo", s.stereo)
-            .putInt("mic", s.micId).putInt("gain", s.gainDb)
+            .putBoolean("antibanding", s.antibanding).putInt("channels", s.channels)
+            .putString("micKey", s.mic).putString("output", s.output)
+            .putBoolean("full", s.full).putBoolean("fullFill", s.fullFill).putBoolean("tallyLight", s.tallyLight)
+            .putInt("gain", s.gainDb)
             .putString("groups", s.groups).putString("ips", s.ips).putString("discovery", s.discovery)
             .putString("vendorName", s.vendorName).putString("vendorId", s.vendorId)
             .putBoolean("viewerLow", s.viewerLow).putBoolean("viewerFill", s.viewerFill)
