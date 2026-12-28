@@ -115,7 +115,7 @@ object Engine {
                     c[CC.CONTROL_AWB_AVAILABLE_MODES]?.toList() ?: listOf(1), (c[CC.CONTROL_MAX_REGIONS_AF] ?: 0) > 0)
             }.onFailure { Log.w(TAG, "câmara $id: $it") }.getOrNull()
         }
-        state.update { it.copy(cams = list) }
+        state.update { it.copy(cams = list.sortedBy { it.front }) } // traseira primeiro
     }
 
     private fun pick(id: String): Pair<Size, Range<Int>?> {
@@ -314,9 +314,9 @@ object Engine {
         e.current(null)
         runCatching { s.updateTexImage() }.onFailure { return }
         s.getTransformMatrix(stm)
-        val ts = s.timestamp
-        if (n++ % 100 == 0) Log.i(TAG, "câmara: $n fotogramas, ecrã $rotation, sensor $camOrient, matriz ${stm.joinToString(" ") { "%.0f".format(it) }}")
+        if (n++ % 1000 == 0) Log.i(TAG, "câmara: $n fotogramas, ecrã $rotation, sensor $camOrient, matriz ${stm.joinToString(" ") { "%.0f".format(it) }}")
         out?.let { o ->
+            val ts = o.clock(s.timestamp)
             if (o.due(ts)) try { o.draw(e, ts) } catch (x: Exception) { Log.w(TAG, "saída: $x") }
         }
         pv?.let { p ->
@@ -337,6 +337,18 @@ object Engine {
         private var next = 0L; private var n = 0
         val lw = if (w > h) 640 else 360; val lh = if (w > h) 360 else 640
         val each = if (s.fps > 30) 2 else 1
+
+        private var cam0 = 0L; private var sys0 = 0L; private var jumps = 0; private var prev = 0L
+        /**
+         * Passa o relógio da câmara para uma linha de tempo única e sempre crescente. Ao trocar de câmara o relógio
+         * pode saltar; se a câmara der marcas de tempo sem sentido, usa-se a hora de chegada.
+         */
+        fun clock(ts: Long): Long {
+            val now = System.nanoTime()
+            if (jumps > 3) return maxOf(prev + 1_000_000, now).also { prev = it }
+            if (sys0 == 0L || abs((ts - cam0) - (now - sys0)) > 500_000_000L) { if (sys0 != 0L) jumps++; cam0 = ts; sys0 = now }
+            return maxOf(prev + 1_000_000, sys0 + ts - cam0).also { prev = it }
+        }
 
         fun due(ts: Long): Boolean {
             val step = 1_000_000_000L / s.fps
@@ -439,7 +451,7 @@ object Engine {
                 val b = (o.main?.bytes?.get() ?: 0) + (o.proxy?.bytes?.get() ?: 0)
                 state.update { it.copy(fps = (f - lastF) / dt, mbps = (b - lastB) * 8 / dt / 1e6f) }
                 last = now; lastF = f; lastB = b
-                if (i % 20 == 0) Log.i(TAG, "envio fps=%.1f mbps=%.1f recetores=%d".format(state.value.fps, state.value.mbps, state.value.receivers))
+                if (i % 100 == 0 || i == 40) Log.i(TAG, "envio fps=%.1f mbps=%.1f recetores=%d".format(state.value.fps, state.value.mbps, state.value.receivers))
             }
             gl.postDelayed(this, 100)
         }

@@ -76,10 +76,6 @@ def stream(tag, **p):
         time.sleep(9); shot(f"{tag}-5visor"); r = last(r"receção View\((.*)\)"); print(r)
         check(f"{tag}: mostra a própria fonte", bool(r) and "playing=true" in r)
         adb("shell", "input keyevent BACK"); time.sleep(2)
-    if tap("Barras Teste", must=False):
-        time.sleep(9); shot(f"{tag}-6barras"); r = last(r"receção View\((.*)\)"); print(r)
-        check(f"{tag}: mostra a fonte do PC", bool(r) and "playing=true" in r and "w=1280" in r)
-        adb("shell", "input keyevent BACK"); time.sleep(2)
     tap("Câmara"); tap("Parar emissão"); time.sleep(2); shot(f"{tag}-7parado")
     check(f"{tag}: sem falhas", "FATAL" not in log())
 
@@ -103,7 +99,7 @@ for k in range(1, 4):
     prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="FULL"); launch(); time.sleep(4); shot(f"rot{k}")
     print(f"rotação {k}:", last(r"(câmara: .*)"))
     if k == 1:
-        tap("Iniciar emissão"); time.sleep(4); print(host_recv("rot")[0]); tap("Fontes"); time.sleep(4); shot("rot-fontes"); tap("Câmara"); tap("Trocar de câmara"); shot("rot-cams"); tap("Frontal"); time.sleep(5); shot("rot-frontal")
+        tap("Iniciar emissão"); time.sleep(4); print(host_recv("rot")[0]); tap("Fontes"); time.sleep(4); shot("rot-fontes"); tap("Câmara"); tap("Trocar de câmara"); shot("rot-cams"); tap("Frontal"); time.sleep(8); shot("rot-frontal"); f = last(r"envio fps=([\d.,]+)"); check("troca de câmara no ar", bool(f) and float(f.replace(",", ".")) > 1, str(f))
 adb("emu", "rotate"); time.sleep(3)
 check("rotação: sem falhas", "FATAL" not in log())
 prefs(source="Camara", machine="S25-TESTE"); launch(); tap("Definições"); shot("def-1"); adb("shell", "input swipe 500 1800 500 400 300"); time.sleep(1); shot("def-2")

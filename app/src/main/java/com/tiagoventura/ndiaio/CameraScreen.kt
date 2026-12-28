@@ -187,7 +187,7 @@ private fun ToolPanel(tool: String, live: Live, c: Controls) {
         when (tool) {
             "zoom" -> {
                 val lo = cam.zoom.lower; val hi = cam.zoom.upper
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(5.dp)) {
                     (listOf(lo) + listOf(1f, 2f, 3f, 5f, 10f)).filter { it in lo..hi }.distinct().take(6).forEach { z ->
                         Pill("%.1f".format(z).removeSuffix(".0").removeSuffix(",0") + "×", kotlin.math.abs(c.zoom - z) < .05f) { Engine.set { it.copy(zoom = z) } }
                     }
@@ -221,7 +221,7 @@ private fun ToolPanel(tool: String, live: Live, c: Controls) {
 
 @Composable
 fun Pill(text: String, on: Boolean, enabled: Boolean = true, click: () -> Unit) =
-    Box(Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (on) Accent else Panel).clickable(enabled, onClick = click).padding(13.dp, 9.dp), Alignment.Center) {
+    Box(Modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (on) Accent else Panel).clickable(enabled, onClick = click).padding(12.dp, 9.dp), Alignment.Center) {
         Text(text, color = if (on) Color.Black else if (enabled) Color.White else Dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 
