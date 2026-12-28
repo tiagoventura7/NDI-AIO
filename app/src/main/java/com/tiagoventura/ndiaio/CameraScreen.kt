@@ -59,7 +59,7 @@ fun CameraScreen(granted: Boolean, request: () -> Unit, black: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             Button(request) { Text(t("Dar permissão", "Grant permission")) }
             Text(t("Se nada acontecer, ativa as permissões nas definições do Android.", "If nothing happens, enable the permissions in Android settings."),
-                Modifier.padding(top = 12.dp), Dim, 12.sp, textAlign = TextAlign.Center)
+                Modifier.padding(top = 12.dp), Dim, fontSize = 12.sp, textAlign = TextAlign.Center)
         }
         return
     }
@@ -71,7 +71,7 @@ fun CameraScreen(granted: Boolean, request: () -> Unit, black: () -> Unit) {
         }
     }
     val panel: @Composable ColumnScope.() -> Unit = {
-        live.error?.let { Text(it, Modifier.padding(bottom = 6.dp), Red, 13.sp, textAlign = TextAlign.Center) }
+        live.error?.let { Text(it, Modifier.padding(bottom = 6.dp), Red, fontSize = 13.sp, textAlign = TextAlign.Center) }
         ToolPanel(tool, live, c)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
@@ -145,7 +145,7 @@ private fun Status(live: Live, s: Settings) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(live.live) { while (true) { now = SystemClock.elapsedRealtime(); delay(500) } }
     @Composable fun chip(text: String, bg: Color = Color.Black.copy(.6f), fg: Color = Color.White) =
-        Text(text, Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(6.dp)).background(bg).padding(8.dp, 3.dp), fg, 12.sp,
+        Text(text, Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(6.dp)).background(bg).padding(8.dp, 3.dp), fg, fontSize = 12.sp,
             fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     val up = now - live.since
     if (live.live) {
@@ -206,7 +206,7 @@ private fun ToolPanel(tool: String, live: Live, c: Controls) {
                     Pill("Manual", c.focus != null) { Engine.set { it.copy(focus = it.focus ?: 0f) } }
                 }
                 if (c.focus != null) Slider(c.focus, { v -> Engine.set { it.copy(focus = v) } })
-                else Text(t("Toca na imagem para focar", "Tap the image to focus"), Modifier.padding(top = 8.dp), Dim, 12.sp)
+                else Text(t("Toca na imagem para focar", "Tap the image to focus"), Modifier.padding(top = 8.dp), Dim, fontSize = 12.sp)
             }
             "wb" -> Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
                 listOf(CameraMetadata.CONTROL_AWB_MODE_AUTO to "Auto", CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT to t("Tungsténio", "Tungsten"),

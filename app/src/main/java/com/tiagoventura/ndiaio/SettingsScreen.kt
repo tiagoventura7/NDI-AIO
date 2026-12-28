@@ -31,7 +31,7 @@ fun SettingsScreen() {
     val version = remember { Ndi.version() }
 
     @Composable fun section(title: String, content: @Composable ColumnScope.() -> Unit) {
-        Text(title, Modifier.padding(top = 20.dp, bottom = 8.dp), Accent, 13.sp, fontWeight = FontWeight.Bold)
+        Text(title, Modifier.padding(top = 20.dp, bottom = 8.dp), Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(14.dp), Arrangement.spacedBy(12.dp), content = content)
     }
     @Composable fun <T> choice(name: String, all: List<Pair<T, String>>, value: T, enabled: Boolean = free, set: (T) -> Unit) = Column {
@@ -106,7 +106,7 @@ fun SettingsScreen() {
             Text("NDI-AIO ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold)
             Text(version, color = Dim, fontSize = 12.sp)
             Text(t("NDI® é uma marca registada da Vizrt NDI AB. App independente, sem ligação à Vizrt.", "NDI® is a registered trademark of Vizrt NDI AB. Independent app, not affiliated with Vizrt."), color = Dim, fontSize = 12.sp)
-            Text("ndi.video", Modifier.clickable { uri.openUri("https://ndi.video/") }, Accent, 13.sp)
+            Text("ndi.video", Modifier.clickable { uri.openUri("https://ndi.video/") }, Accent, fontSize = 13.sp)
         }
         Spacer(Modifier.height(24.dp))
     }

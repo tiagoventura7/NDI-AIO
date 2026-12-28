@@ -1,0 +1,95 @@
+"""Percorre a app no emulador e valida-a contra um NDI independente no PC (Linux)."""
+import os, re, subprocess as sp, sys, time, threading
+PKG = "com.tiagoventura.ndiaio"; os.makedirs("shots", exist_ok=True); bad = []
+
+def sh(*a, t=60):
+    try: return sp.run(a, capture_output=True, text=True, timeout=t, errors="replace").stdout
+    except sp.TimeoutExpired as e: return (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+def adb(*a, **k): return sh("adb", *a, **k)
+def shot(n):
+    with open(f"shots/{n}.png", "wb") as f: sp.run(["adb", "exec-out", "screencap", "-p"], stdout=f, timeout=40)
+def ui():
+    adb("shell", "uiautomator dump /sdcard/u.xml"); return adb("shell", "cat /sdcard/u.xml")
+def tap(name, tries=6, must=True):
+    for _ in range(tries):
+        for m in re.finditer(r'<node [^>]*>', ui()):
+            n = m.group(0)
+            if re.search(r'(text|content-desc)="[^"]*%s[^"]*"' % re.escape(name), n):
+                x = list(map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n).groups()))
+                adb("shell", f"input tap {(x[0]+x[2])//2} {(x[1]+x[3])//2}"); time.sleep(1.5); return True
+        time.sleep(1.5)
+    if must: check(f"botão '{name}'", False)
+    return False
+def log(): return adb("logcat", "-d", "-s", "NDI-AIO:*", "AndroidRuntime:E", "ndi:*")
+def check(n, ok, extra=""):
+    print(("OK    " if ok else "FALHA ") + n, extra, flush=True)
+    if not ok: bad.append(n)
+def last(pat):
+    m = re.findall(pat, log()); return m[-1] if m else None
+def prefs(**k):
+    adb("shell", f"am force-stop {PKG}")
+    x = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map>"
+    for a, v in k.items():
+        x += f'<int name="{a}" value="{v}"/>' if type(v) is int else f'<boolean name="{a}" value="{str(v).lower()}"/>' if type(v) is bool else f'<string name="{a}">{v}</string>'
+    open("/tmp/s.xml", "w").write(x + "</map>")
+    d = f"/data/data/{PKG}/shared_prefs"
+    adb("push", "/tmp/s.xml", "/data/local/tmp/s.xml")
+    adb("shell", f"mkdir -p {d}; cp /data/local/tmp/s.xml {d}/settings.xml; chown -R $(stat -c %u:%g /data/data/{PKG}) {d}; restorecon -R {d}")
+def launch():
+    adb("logcat", "-c"); adb("shell", f"am start -W -n {PKG}/.MainActivity"); time.sleep(6)
+
+adb("root"); time.sleep(4); adb("wait-for-device")
+adb("shell", "setprop persist.sys.locale pt-PT; settings put system system_locales pt-PT")
+print(adb("install", "-r", "-g", sys.argv[1], t=200)); sdk = adb("shell", "getprop ro.build.version.sdk").strip(); print("API", sdk)
+adb("shell", f"cmd locale set-app-locales {PKG} --user 0 --locales pt-PT")
+adb("shell", "settings put system accelerometer_rotation 0; settings put system user_rotation 0")
+
+send = sp.Popen(["./ndi_host", "send", "Barras Teste"], stdout=open("send.log", "w"))
+def host_recv(tag, port=5961):
+    adb("forward", f"tcp:{port+1000}", f"tcp:{port}")
+    a = sh("./ndi_host", "recv", f"127.0.0.1:{port+1000}", "10", f"shots/{tag}.uyvy", t=40); print(a)
+    b = sh("./ndi_host", "recv", f"127.0.0.1:{port+1000}", "8", f"shots/{tag}.bin", "comp", t=40); print(b)
+    return a, b
+
+def stream(tag, **p):
+    print(f"\n===== {tag} {p}", flush=True)
+    prefs(source="Camara", machine="S25-TESTE", ips="10.0.2.2", height=720, fps=30, **p)
+    launch(); shot(f"{tag}-1camara"); tap("Iniciar emissão"); time.sleep(9); shot(f"{tag}-2noar")
+    f = last(r"envio fps=([\d.,]+) mbps=([\d.,]+)")
+    check(f"{tag}: envia", bool(f) and float(f[0].replace(",", ".")) > 3, str(f))
+    print(adb("shell", "cat /proc/net/tcp /proc/net/tcp6 | grep ' 0A '")[:900])
+    a, b = host_recv(tag); shot(f"{tag}-3recetor")
+    check(f"{tag}: PC recebe vídeo", "video " in a or "video " in b)
+    tap("Fontes"); time.sleep(6); shot(f"{tag}-4fontes")
+    x = ui(); check(f"{tag}: descobre a própria fonte", "Camara" in x); check(f"{tag}: descobre fonte do PC", "Barras Teste" in x)
+    if tap("Camara", must=False):
+        time.sleep(9); shot(f"{tag}-5visor"); r = last(r"receção View\((.*)\)"); print(r)
+        check(f"{tag}: mostra a própria fonte", bool(r) and "playing=true" in r)
+        adb("shell", "input keyevent BACK"); time.sleep(2)
+    if tap("Barras Teste", must=False):
+        time.sleep(9); shot(f"{tag}-6barras"); r = last(r"receção View\((.*)\)"); print(r)
+        check(f"{tag}: mostra a fonte do PC", bool(r) and "playing=true" in r and "w=1280" in r)
+        adb("shell", "input keyevent BACK"); time.sleep(2)
+    tap("Câmara"); tap("Parar emissão"); time.sleep(2); shot(f"{tag}-7parado")
+    check(f"{tag}: sem falhas", "FATAL" not in log())
+
+stream("hx", format="H264")
+stream("full", format="FULL")
+adb("shell", "settings put system user_rotation 1"); time.sleep(3)
+prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="HEVC"); launch(); shot("rot-1"); tap("Iniciar emissão"); time.sleep(6); shot("rot-2")
+print(host_recv("rot")[0]); tap("Definições"); shot("rot-3def"); adb("shell", "settings put system user_rotation 0"); time.sleep(2)
+check("rotação: sem falhas", "FATAL" not in log())
+prefs(source="Camara", machine="S25-TESTE"); launch(); tap("Definições"); shot("def-1"); adb("shell", "input swipe 500 1800 500 400 300"); time.sleep(1); shot("def-2")
+for i in range(2): adb("shell", "input swipe 500 1800 500 300 200")
+time.sleep(1); shot("def-3")
+send.kill(); print(open("send.log").read()[-300:])
+open("shots/log.txt", "w").write(adb("logcat", "-d", t=60)[-400000:])
+for f in os.listdir("shots"):
+    if f.endswith(".uyvy"):
+        for w, h in ((1280, 720), (720, 1280)):
+            if os.path.getsize(f"shots/{f}") == w * h * 2: sp.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "uyvy422", "-s", f"{w}x{h}", "-i", f"shots/{f}", "-frames:v", "1", f"shots/pc-{f[:-5]}-{w}.png"])
+        os.remove(f"shots/{f}")
+    if f.endswith(".bin"):
+        print(f, sh("ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_name,profile,width,height,nb_read_frames", "-of", "csv", f"shots/{f}"))
+        sp.run(["ffmpeg", "-v", "error", "-y", "-i", f"shots/{f}", "-vf", "select=gte(n\\,40)", "-frames:v", "1", f"shots/pcc-{f[:-4]}.png"]); os.remove(f"shots/{f}")
+print("\nFALHAS:", bad); sys.exit(1 if bad else 0)

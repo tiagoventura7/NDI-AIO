@@ -28,3 +28,40 @@ jobs:
           gh release view "$T" >/dev/null 2>&1 || gh release create "$T" --prerelease --title "NDI-AIO ${T#v}" --notes ""
           gh release edit "$T" --prerelease --title "NDI-AIO ${T#v}" --notes-file docs/release-notes.md
           gh release upload "$T" out/*.apk --clobber
+  emulator:
+    runs-on: ubuntu-latest
+    if: "!startsWith(github.ref, 'refs/tags/')"
+    strategy: { fail-fast: false, matrix: { api: [30, 36] } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v5
+      - run: ./gradlew --no-daemon -Pemu assembleRelease
+      # NDI para Linux (vem no pacote cyndilib) como emissor/recetor independente
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -yq avahi-daemon ffmpeg >/dev/null; sudo systemctl start avahi-daemon || true
+          pip download -q --no-deps --only-binary :all: --python-version 3.12 --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64 -d w cyndilib
+          unzip -qoj w/*.whl '*x86_64-linux-gnu/libndi.so*' -d ndilib; ls -la ndilib; ln -sf libndi.so ndilib/libndi.so.6
+          g++ -std=c++17 -O2 tools/ndi_host.cpp -o ndi_host -Lndilib -lndi -Wl,-rpath,'$ORIGIN/ndilib' -pthread
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene -camera-front emulated
+          script: python3 .github/emulator.py app/build/outputs/apk/release/app-release.apk
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with: { name: "capturas-${{ matrix.api }}", path: shots }
+      # Só a pedido ("[capturas]" na mensagem): deixa as capturas num ramo à parte.
+      - if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[capturas]')
+        run: |
+          cd shots && git init -q -b "capturas-${{ matrix.api }}" && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Capturas de ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" "capturas-${{ matrix.api }}"
