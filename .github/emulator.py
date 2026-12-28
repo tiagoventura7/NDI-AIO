@@ -85,9 +85,26 @@ def stream(tag, **p):
 
 stream("hx", format="H264")
 stream("full", format="FULL")
-adb("shell", "settings put system user_rotation 1; cmd window user-rotation lock 1; wm user-rotation lock 1; wm set-user-rotation lock 1"); time.sleep(3)
-prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="FULL"); launch(); shot("rot-1"); tap("Iniciar emissão"); time.sleep(6); shot("rot-2")
-print(host_recv("rot")[0]); tap("Fontes"); time.sleep(4); shot("rot-4fontes"); tap("Definições"); shot("rot-3def"); adb("shell", "settings put system user_rotation 0; cmd window user-rotation lock 0; wm set-user-rotation lock 0"); time.sleep(2)
+# Receção de uma fonte do PC sem passar pelo NAT do emulador (adb reverse)
+print("\n===== PC -> app", flush=True)
+prefs(source="Camara", machine="S25-TESTE", ips="127.0.0.1", height=720, fps=30, format="H264")
+for q in (5960, 5961): adb("reverse", f"tcp:{q}", f"tcp:{q}")
+launch(); tap("Fontes"); time.sleep(6); shot("pc-1fontes")
+if tap("Barras Teste"):
+    time.sleep(10); shot("pc-2barras"); r = last(r"receção View\((.*)\)"); print(r)
+    check("PC->app: mostra a fonte", bool(r) and "playing=true" in r and "w=1280" in r); check("PC->app: som", bool(r) and "48 kHz" in r)
+    tap("Tally"); time.sleep(3); shot("pc-3tally"); tap("Proxy"); time.sleep(8); shot("pc-4proxy"); print(last(r"receção View\((.*)\)"))
+    print(open("send.log").read()[-120:])
+adb("reverse", "--remove-all")
+# Rotação física: o telemóvel virtual roda mesmo, com o acelerómetro
+adb("shell", "settings put system accelerometer_rotation 1")
+for k in range(1, 4):
+    adb("emu", "rotate"); time.sleep(3)
+    prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="FULL"); launch(); time.sleep(4); shot(f"rot{k}")
+    print(f"rotação {k}:", last(r"(câmara: .*)"))
+    if k == 1:
+        tap("Iniciar emissão"); time.sleep(4); print(host_recv("rot")[0]); tap("Fontes"); time.sleep(4); shot("rot-fontes"); tap("Câmara"); tap("Trocar de câmara"); shot("rot-cams"); tap("Frontal"); time.sleep(5); shot("rot-frontal")
+adb("emu", "rotate"); time.sleep(3)
 check("rotação: sem falhas", "FATAL" not in log())
 prefs(source="Camara", machine="S25-TESTE"); launch(); tap("Definições"); shot("def-1"); adb("shell", "input swipe 500 1800 500 400 300"); time.sleep(1); shot("def-2")
 for i in range(2): adb("shell", "input swipe 500 1800 500 300 200")

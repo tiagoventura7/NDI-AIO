@@ -76,6 +76,7 @@ object Engine {
     private var camOrient = 90; private var camFront = false
     private val stm = FloatArray(16); private val mm = FloatArray(16); private val tm = FloatArray(16)
 
+    private var n = 0
     @Volatile var rotation = 0
         set(v) { field = v; if (!state.value.live) state.update { it.copy(portrait = portraitNow()) } }
 
@@ -314,6 +315,7 @@ object Engine {
         runCatching { s.updateTexImage() }.onFailure { return }
         s.getTransformMatrix(stm)
         val ts = s.timestamp
+        if (n++ % 100 == 0) Log.i(TAG, "câmara: $n fotogramas, ecrã $rotation, sensor $camOrient, matriz ${stm.joinToString(" ") { "%.0f".format(it) }}")
         out?.let { o ->
             if (o.due(ts)) try { o.draw(e, ts) } catch (x: Exception) { Log.w(TAG, "saída: $x") }
         }
