@@ -39,15 +39,25 @@ def launch():
     adb("logcat", "-c"); adb("shell", f"am start -W -n {PKG}/.MainActivity"); time.sleep(6)
 
 adb("root"); time.sleep(4); adb("wait-for-device")
-adb("shell", "setprop persist.sys.locale pt-PT; settings put system system_locales pt-PT")
-print(adb("install", "-r", "-g", sys.argv[1], t=200)); sdk = adb("shell", "getprop ro.build.version.sdk").strip(); print("API", sdk)
+sdk = adb("shell", "getprop ro.build.version.sdk").strip(); print("API", sdk)
+if int(sdk) < 33: # sem idioma por app: muda o do sistema
+    adb("shell", "setprop persist.sys.locale pt-PT; setprop sys.boot_completed 0; stop; start"); time.sleep(20)
+    for _ in range(60):
+        if adb("shell", "getprop sys.boot_completed").strip() == "1": break
+        time.sleep(2)
+    time.sleep(15); adb("shell", "input keyevent 82")
+print(adb("install", "-r", "-g", sys.argv[1], t=200))
 adb("shell", f"cmd locale set-app-locales {PKG} --user 0 --locales pt-PT")
 adb("shell", "settings put system accelerometer_rotation 0; settings put system user_rotation 0")
 
+# Só TCP: a rede do emulador (NAT) não deixa passar o UDP do NDI
+os.makedirs("cfg", exist_ok=True); open("cfg/ndi-config.v1.json", "w").write('{"ndi":{"rudp":{"send":{"enable":false},"recv":{"enable":false}},"unicast":{"send":{"enable":false},"recv":{"enable":false}}}}')
+os.environ["NDI_CONFIG_DIR"] = os.path.abspath("cfg")
 send = sp.Popen(["./ndi_host", "send", "Barras Teste"], stdout=open("send.log", "w"))
 def host_recv(tag, port=5961):
     adb("forward", f"tcp:{port+1000}", f"tcp:{port}")
-    a = sh("./ndi_host", "recv", f"127.0.0.1:{port+1000}", "10", f"shots/{tag}.uyvy", t=40); print(a)
+    threading.Timer(6, lambda: shot(f"{tag}-3recetor")).start()
+    a = sh("./ndi_host", "recv", f"127.0.0.1:{port+1000}", "12", f"shots/{tag}.uyvy", t=40); print(a)
     b = sh("./ndi_host", "recv", f"127.0.0.1:{port+1000}", "8", f"shots/{tag}.bin", "comp", t=40); print(b)
     return a, b
 
@@ -58,7 +68,7 @@ def stream(tag, **p):
     f = last(r"envio fps=([\d.,]+) mbps=([\d.,]+)")
     check(f"{tag}: envia", bool(f) and float(f[0].replace(",", ".")) > 3, str(f))
     print(adb("shell", "cat /proc/net/tcp /proc/net/tcp6 | grep ' 0A '")[:900])
-    a, b = host_recv(tag); shot(f"{tag}-3recetor")
+    a, b = host_recv(tag)
     check(f"{tag}: PC recebe vídeo", "video " in a or "video " in b)
     tap("Fontes"); time.sleep(6); shot(f"{tag}-4fontes")
     x = ui(); check(f"{tag}: descobre a própria fonte", "Camara" in x); check(f"{tag}: descobre fonte do PC", "Barras Teste" in x)
@@ -75,15 +85,15 @@ def stream(tag, **p):
 
 stream("hx", format="H264")
 stream("full", format="FULL")
-adb("shell", "settings put system user_rotation 1"); time.sleep(3)
-prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="HEVC"); launch(); shot("rot-1"); tap("Iniciar emissão"); time.sleep(6); shot("rot-2")
-print(host_recv("rot")[0]); tap("Definições"); shot("rot-3def"); adb("shell", "settings put system user_rotation 0"); time.sleep(2)
+adb("shell", "settings put system user_rotation 1; cmd window user-rotation lock 1; wm user-rotation lock 1; wm set-user-rotation lock 1"); time.sleep(3)
+prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="FULL"); launch(); shot("rot-1"); tap("Iniciar emissão"); time.sleep(6); shot("rot-2")
+print(host_recv("rot")[0]); tap("Fontes"); time.sleep(4); shot("rot-4fontes"); tap("Definições"); shot("rot-3def"); adb("shell", "settings put system user_rotation 0; cmd window user-rotation lock 0; wm set-user-rotation lock 0"); time.sleep(2)
 check("rotação: sem falhas", "FATAL" not in log())
 prefs(source="Camara", machine="S25-TESTE"); launch(); tap("Definições"); shot("def-1"); adb("shell", "input swipe 500 1800 500 400 300"); time.sleep(1); shot("def-2")
 for i in range(2): adb("shell", "input swipe 500 1800 500 300 200")
 time.sleep(1); shot("def-3")
 send.kill(); print(open("send.log").read()[-300:])
-open("shots/log.txt", "w").write(adb("logcat", "-d", t=60)[-400000:])
+open("shots/log.txt", "w").write(log()[-400000:])
 for f in os.listdir("shots"):
     if f.endswith(".uyvy"):
         for w, h in ((1280, 720), (720, 1280)):
@@ -91,5 +101,5 @@ for f in os.listdir("shots"):
         os.remove(f"shots/{f}")
     if f.endswith(".bin"):
         print(f, sh("ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_name,profile,width,height,nb_read_frames", "-of", "csv", f"shots/{f}"))
-        sp.run(["ffmpeg", "-v", "error", "-y", "-i", f"shots/{f}", "-vf", "select=gte(n\\,40)", "-frames:v", "1", f"shots/pcc-{f[:-4]}.png"]); os.remove(f"shots/{f}")
+        sp.run(["ffmpeg", "-v", "error", "-y", "-i", f"shots/{f}", "-vf", "select=gte(n\\,8)", "-frames:v", "1", f"shots/pcc-{f[:-4]}.png"]); os.remove(f"shots/{f}")
 print("\nFALHAS:", bad); sys.exit(1 if bad else 0)

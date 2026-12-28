@@ -30,6 +30,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -71,7 +72,9 @@ class MainActivity : ComponentActivity() {
         Engine.onStopped = { runOnUiThread { sync() } }
         setContent {
             MaterialTheme(darkColorScheme(primary = Accent, onPrimary = Color.Black, background = Bg, surface = Bg, surfaceContainer = Panel,
-                surfaceContainerHigh = Panel, surfaceContainerHighest = Line, secondaryContainer = Line, onSurfaceVariant = Dim)) { Root(this) }
+                surfaceContainerHigh = Panel, surfaceContainerHighest = Line, secondaryContainer = Line, onSurfaceVariant = Dim)) {
+                Surface(Modifier.fillMaxSize(), color = Bg, contentColor = Color.White) { Root(this) }
+            }
         }
     }
 

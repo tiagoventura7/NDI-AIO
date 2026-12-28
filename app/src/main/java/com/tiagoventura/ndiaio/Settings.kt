@@ -37,8 +37,8 @@ data class Settings(
     val bitrate: Int
         get() {
             if (mbps > 0) return mbps * 1_000_000
-            // ~0,11 bit por pixel em H.264; o HEVC precisa de cerca de 65 %
-            val b = width.toLong() * height * fps * 0.11 * (if (format == Format.HEVC) 0.65 else 1.0)
+            // ~0,2 bit por pixel em H.264; o HEVC precisa de cerca de 65 %
+            val b = width.toLong() * height * fps * 0.2 * (if (format == Format.HEVC) 0.65 else 1.0)
             return b.toLong().coerceIn(3_000_000, 60_000_000).toInt()
         }
 }
