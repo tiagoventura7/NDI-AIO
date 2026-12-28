@@ -77,10 +77,17 @@ class Encoder(
                         extra = ByteArray(info.size).also { b.position(info.offset); b.get(it) }
                     } else {
                         val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 || isKey(b, info.offset, info.size)
-                        if (seen++ < 3) Log.i("NDI-AIO", "pacote ${if (low) "proxy" else "main"} ${codec.name} flags=${info.flags} key=$key size=${info.size} " +
-                            "pts=${info.presentationTimeUs} extra=${extra?.joinToString("") { "%02x".format(it) }} " + (0 until minOf(40, info.size)).joinToString("") { "%02x".format(b.get(info.offset + it)) })
-                        Native.sendCompressed(sender, b, info.offset, info.size, if (key) extra else null, hevc, low, key,
+                        if (seen++ < 3) Log.i("NDI-AIO", "pacote ${if (low) "proxy" else "main"} ${codec.name} key=$key size=${info.size} extra=${extra?.size}")
+                        fun send(x: ByteBuffer, at: Int) = Native.sendCompressed(sender, x, at, info.size, if (key) extra else null, hevc, low, key,
                             info.presentationTimeUs, w, h, fps * 1000, 1000)
+                        if (copying || !send(b, info.offset)) {
+                            if (!copying) Log.i("NDI-AIO", "buffer do codificador sem acesso direto: a copiar")
+                            copying = true
+                            if ((scratch?.capacity() ?: 0) < info.size) scratch = ByteBuffer.allocateDirect(info.size * 2)
+                            val d = scratch!!
+                            d.clear(); b.limit(info.offset + info.size).position(info.offset); d.put(b)
+                            send(d, 0)
+                        }
                         bytes.addAndGet(info.size.toLong()); frames.incrementAndGet()
                     }
                 }
@@ -90,6 +97,8 @@ class Encoder(
     }
 
     private var seen = 0
+    private var copying = false
+    private var scratch: ByteBuffer? = null
     /** Procura uma fatia IDR nos primeiros NAL, para o caso de o codificador não assinalar o keyframe. */
     private fun isKey(b: ByteBuffer, off: Int, size: Int): Boolean {
         for (i in off until off + minOf(size, 512) - 4) if (b.get(i).toInt() == 0 && b.get(i + 1).toInt() == 0 && b.get(i + 2).toInt() == 1) {

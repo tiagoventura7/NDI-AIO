@@ -160,11 +160,12 @@ JNI(void, sendUyvy)(JNIEnv* e, jobject, jlong h, jobject buf, jint w, jint hh, j
     if (f.p_data) send_send_video_v2_(SND(h)->ndi, &f);
 }
 // Annex B. Os SPS/PPS vão dentro do I-frame e repetidos no "extra data", como o NDI exige.
-JNI(void, sendCompressed)(JNIEnv* e, jobject, jlong h, jobject buf, jint off, jint size, jbyteArray extra,
+// Devolve false se o endereço do buffer não for acessível (acontece em Android mais antigos).
+JNI(jboolean, sendCompressed)(JNIEnv* e, jobject, jlong h, jobject buf, jint off, jint size, jbyteArray extra,
                           jboolean hevc, jboolean low, jboolean key, jlong ptsUs, jint w, jint hh, jint fpsN, jint fpsD) {
     auto* s = SND(h);
     auto* src = static_cast<uint8_t*>(e->GetDirectBufferAddress(buf));
-    if (!src) return;
+    if (!src) return false;
     src += off;
     std::vector<uint8_t> x;
     if (key && extra) {
@@ -186,6 +187,7 @@ JNI(void, sendCompressed)(JNIEnv* e, jobject, jlong h, jobject buf, jint off, ji
     f.p_data = s->packet.data();
     f.data_size_in_bytes = int(s->packet.size());
     send_send_video_v2_(s->ndi, &f);
+    return true;
 }
 JNI(void, sendAudio)(JNIEnv* e, jobject, jlong h, jfloatArray in, jint n, jint ch, jint rate) {
     auto* s = SND(h);

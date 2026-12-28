@@ -24,7 +24,7 @@ object Native {
     external fun sendCompressed(
         h: Long, buf: ByteBuffer, off: Int, size: Int, extra: ByteArray?, hevc: Boolean, low: Boolean,
         key: Boolean, ptsUs: Long, w: Int, hh: Int, fpsN: Int, fpsD: Int,
-    )
+    ): Boolean
     external fun sendAudio(h: Long, pcm: FloatArray, n: Int, ch: Int, rate: Int)
 
     external fun recvCreate(name: ByteArray, url: String?, compressed: Boolean, low: Boolean): Long
