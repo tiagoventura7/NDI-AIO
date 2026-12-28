@@ -64,7 +64,7 @@ def host_recv(tag, port=5961):
 def stream(tag, **p):
     print(f"\n===== {tag} {p}", flush=True)
     prefs(source="Camara", machine="S25-TESTE", ips="10.0.2.2", height=720, fps=30, **p)
-    launch(); shot(f"{tag}-1camara"); tap("Iniciar emissão"); time.sleep(9); shot(f"{tag}-2noar")
+    launch(); shot(f"{tag}-1camara"); tap("Iniciar emissão"); time.sleep(14); shot(f"{tag}-2noar")
     f = last(r"envio fps=([\d.,]+) mbps=([\d.,]+)")
     check(f"{tag}: envia", bool(f) and float(f[0].replace(",", ".")) > 3, str(f))
     print(adb("shell", "cat /proc/net/tcp /proc/net/tcp6 | grep ' 0A '")[:900])

@@ -451,7 +451,7 @@ object Engine {
                 val b = (o.main?.bytes?.get() ?: 0) + (o.proxy?.bytes?.get() ?: 0)
                 state.update { it.copy(fps = (f - lastF) / dt, mbps = (b - lastB) * 8 / dt / 1e6f) }
                 last = now; lastF = f; lastB = b
-                if (i % 100 == 0 || i == 40) Log.i(TAG, "envio fps=%.1f mbps=%.1f recetores=%d".format(state.value.fps, state.value.mbps, state.value.receivers))
+                if (i % 100 == 0 || i == 20 || i == 50) Log.i(TAG, "envio fps=%.1f mbps=%.1f recetores=%d".format(state.value.fps, state.value.mbps, state.value.receivers))
             }
             gl.postDelayed(this, 100)
         }
