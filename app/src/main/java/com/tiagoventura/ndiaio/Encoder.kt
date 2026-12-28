@@ -78,7 +78,7 @@ class Encoder(
                     } else {
                         val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 || isKey(b, info.offset, info.size)
                         if (seen++ < 3) Log.i("NDI-AIO", "pacote ${if (low) "proxy" else "main"} ${codec.name} flags=${info.flags} key=$key size=${info.size} " +
-                            "pts=${info.presentationTimeUs} extra=${extra?.size} " + (0 until minOf(40, info.size)).joinToString("") { "%02x".format(b.get(info.offset + it)) })
+                            "pts=${info.presentationTimeUs} extra=${extra?.joinToString("") { "%02x".format(it) }} " + (0 until minOf(40, info.size)).joinToString("") { "%02x".format(b.get(info.offset + it)) })
                         Native.sendCompressed(sender, b, info.offset, info.size, if (key) extra else null, hevc, low, key,
                             info.presentationTimeUs, w, h, fps * 1000, 1000)
                         bytes.addAndGet(info.size.toLong()); frames.incrementAndGet()
