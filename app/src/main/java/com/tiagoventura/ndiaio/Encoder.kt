@@ -61,7 +61,8 @@ class Encoder(
         val info = MediaCodec.BufferInfo()
         try {
             while (run) {
-                if (Native.sendNeedsKeyframe(sender)) keyframe()
+                // Há codificadores que ignoram o intervalo pedido: sem keyframes regulares, quem se liga a meio não vê nada.
+                if (Native.sendNeedsKeyframe(sender) || keyAt != 0L && System.nanoTime() - keyAt > 1_200_000_000) keyframe()
                 val i = codec.dequeueOutputBuffer(info, 20_000)
                 if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     // SPS/PPS (e VPS) também vêm no formato; nem todos os codificadores os enviam num pacote à parte.
@@ -78,6 +79,7 @@ class Encoder(
                     } else {
                         val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 || isKey(b, info.offset, info.size)
                         if (seen++ < 3) Log.i("NDI-AIO", "pacote ${if (low) "proxy" else "main"} ${codec.name} key=$key size=${info.size} extra=${extra?.size}")
+                        if (key) keyAt = System.nanoTime()
                         fun send(x: ByteBuffer, at: Int) = Native.sendCompressed(sender, x, at, info.size, if (key) extra else null, hevc, low, key,
                             info.presentationTimeUs, w, h, fps * 1000, 1000)
                         if (copying || !send(b, info.offset)) {
@@ -109,6 +111,7 @@ class Encoder(
     }
 
     private var lastKey = 0L
+    private var keyAt = 0L
     private fun keyframe() {
         val now = System.nanoTime()
         if (now - lastKey < 250_000_000) return

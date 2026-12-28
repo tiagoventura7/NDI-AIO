@@ -108,7 +108,8 @@ for i in range(2): adb("shell", "input swipe 500 1800 500 300 200")
 time.sleep(1); shot("def-3")
 send.kill(); print(open("send.log").read()[-300:])
 open("shots/log.txt", "w").write(log()[-400000:])
-for f in os.listdir("shots"):
+import shutil
+for f in os.listdir("shots") if shutil.which("ffmpeg") else []:
     if f.endswith(".uyvy"):
         for w, h in ((1280, 720), (720, 1280)):
             if os.path.getsize(f"shots/{f}") == w * h * 2: sp.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "uyvy422", "-s", f"{w}x{h}", "-i", f"shots/{f}", "-frames:v", "1", f"shots/pc-{f[:-5]}-{w}.png"])

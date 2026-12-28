@@ -42,7 +42,7 @@ jobs:
       - run: ./gradlew --no-daemon -Pemu assembleRelease
       # NDI para Linux (vem no pacote cyndilib) como emissor/recetor independente
       - run: |
-          sudo timeout 120 apt-get update -q; sudo timeout 240 apt-get install -yq avahi-daemon ffmpeg >/dev/null; sudo systemctl start avahi-daemon || true
+          (which ffmpeg || (sudo timeout 60 apt-get update -q && sudo timeout 120 apt-get install -yq ffmpeg >/dev/null)) || true  # só para converter capturas
           pip download -q --no-deps --only-binary :all: --python-version 3.12 --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64 -d w cyndilib
           unzip -qoj w/*.whl '*x86_64-linux-gnu/libndi.so*' '*.libs/*' -d ndilib; ls ndilib; ln -sf libndi.so ndilib/libndi.so.6
           g++ -std=c++17 -O2 tools/ndi_host.cpp -o ndi_host -Lndilib -lndi -Wl,-rpath,'$ORIGIN/ndilib' -Wl,-rpath-link,ndilib -Wl,--allow-shlib-undefined -pthread; echo LD_LIBRARY_PATH=$PWD/ndilib >> $GITHUB_ENV
