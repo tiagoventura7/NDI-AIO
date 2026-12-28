@@ -55,9 +55,9 @@ int main(int argc, char** argv) {
             case NDIlib_frame_type_video: {
                 char k[64]; snprintf(k, sizeof k, "%.4s %dx%d @%d/%d", reinterpret_cast<char*>(&v.FourCC), v.xres, v.yres, v.frame_rate_N, v.frame_rate_D);
                 int n = ++seen[k];
-                if (comp) { // cabeçalho de 44 bytes + dados
+                if (comp && (k[0] | 32) != 's') { // só H.264/HEVC: cabeçalho de 44 bytes + dados
                     uint32_t sz; memcpy(&sz, v.p_data + 36, 4); bytes += sz; if (raw) fwrite(v.p_data + 44, 1, sz, raw);
-                } else if (n == 60 && !saved) {
+                } else if (!comp && n == 60 && !saved) {
                     saved = true; FILE* f = fopen(argv[4], "wb");
                     for (int y = 0; y < v.yres; y++) fwrite(v.p_data + y * v.line_stride_in_bytes, 1, v.xres * 2, f);
                     fclose(f); printf("guardado %d %d\n", v.xres, v.yres);
