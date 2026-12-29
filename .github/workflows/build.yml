@@ -50,6 +50,7 @@ jobs:
           g++ -std=c++17 -O2 tools/ndi_host.cpp -o ndi_host -Lndilib -lndi -Wl,-rpath,'$ORIGIN/ndilib' -Wl,-rpath-link,ndilib -Wl,--allow-shlib-undefined -pthread; echo LD_LIBRARY_PATH=$PWD/ndilib >> $GITHUB_ENV
       - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env: { MSG: "${{ github.event.head_commit.message }}" }
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
