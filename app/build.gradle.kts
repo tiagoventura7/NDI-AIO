@@ -12,8 +12,10 @@ android {
         applicationId = "com.tiagoventura.ndiaio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        // -Pold: versão antiga de propósito, para testar a atualização
+        if (project.hasProperty("old")) { versionCode = 1; versionName = "0.0.9" }
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
             // -Pemu: acrescenta x86_64 para correr no emulador
@@ -67,6 +69,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
     // Traz a libndi.so oficial do NDI SDK para Android (5.6.1)
     implementation("me.walkerknapp:devolay:2.1.1@aar")
 }

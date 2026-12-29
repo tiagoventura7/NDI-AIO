@@ -2,12 +2,16 @@ package com.tiagoventura.ndiaio
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.abs
@@ -57,7 +61,7 @@ object AudioDevices {
 }
 
 /** Captação a 48 kHz. Fica ativa com a câmara aberta, para se ver o nível antes de emitir. */
-class Mic(private val ctx: Context, private val device: AudioDeviceInfo?, private val channels: Int) {
+class Mic(private val ctx: Context, private val device: AudioDeviceInfo?, private val channels: Int, private val inner: MediaProjection? = null) {
     val usb = device != null && AudioDevices.isUsb(device)
     @Volatile var muted = false
     @Volatile var gainDb = 0
@@ -67,7 +71,7 @@ class Mic(private val ctx: Context, private val device: AudioDeviceInfo?, privat
     private var sender = 0L
     private val rec = open()
     val ok get() = rec != null && alive
-    val name = device?.let { AudioDevices.label(it) } ?: t("Microfone do telemóvel", "Phone mic")
+    val name = if (inner != null) t("Som do telemóvel", "Phone sound") else device?.let { AudioDevices.label(it) } ?: t("Microfone do telemóvel", "Phone mic")
     private val thread = rec?.let { r -> Thread({ loop(r) }, "mic").apply { start() } }
 
     /** Emissor NDI que recebe o som (0 = nenhum). */
@@ -75,6 +79,14 @@ class Mic(private val ctx: Context, private val device: AudioDeviceInfo?, privat
 
     @SuppressLint("MissingPermission")
     private fun open(): AudioRecord? {
+        if (inner != null && Build.VERSION.SDK_INT >= 29) return try {
+            // Som das outras apps. As que o proíbem (chamadas, streaming protegido) ficam em silêncio.
+            val c = AudioPlaybackCaptureConfiguration.Builder(inner).addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build()
+            AudioRecord.Builder().setAudioPlaybackCaptureConfig(c).setBufferSizeInBytes(32768)
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build())
+                .build().apply { startRecording() }
+        } catch (e: Exception) { Log.w("NDI-AIO", "som interno: $e"); null }
         // Numa placa USB quer-se o sinal tal como chega, sem redução de ruído nem ganho automático.
         val raw = (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
         val sources = if (usb) listOfNotNull(MediaRecorder.AudioSource.UNPROCESSED.takeIf { raw }, MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.CAMCORDER)

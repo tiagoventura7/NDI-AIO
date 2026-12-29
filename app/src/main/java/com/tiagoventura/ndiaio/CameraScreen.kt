@@ -65,6 +65,14 @@ fun CameraScreen(granted: Boolean, request: () -> Unit, black: () -> Unit) {
         }
         return
     }
+    if (live.live && live.kind != Kind.CAMERA) {
+        Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Text(if (live.kind == Kind.SCREEN) t("O ecrã está a ser transmitido", "The screen is being shared") else t("Há um vídeo a ser emitido", "A video is being sent"), Modifier.padding(bottom = 14.dp), fontSize = 18.sp)
+            LiveCard(live, s)
+            Button({ Engine.stop() }, Modifier.padding(top = 14.dp)) { Text(t("Parar e usar a câmara", "Stop and use the camera")) }
+        }
+        return
+    }
     val wide = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val preview: @Composable (Modifier) -> Unit = { m ->
         Box(m, Alignment.Center) {
@@ -249,7 +257,7 @@ private fun Status(live: Live, s: Settings, compact: Boolean = false) {
 fun clock(ms: Long): String { val x = ms / 1000; return if (x >= 3600) "%d:%02d:%02d".format(x / 3600, x / 60 % 60, x % 60) else "%02d:%02d".format(x / 60, x % 60) }
 
 @Composable
-private fun Meter(level: Float) {
+fun Meter(level: Float) {
     // −60 dB … 0 dB
     val v = if (level <= 0.001f) 0f else ((20 * kotlin.math.log10(level) + 60) / 60).coerceIn(0f, 1f)
     val col by animateColorAsState(if (level > .9f) Red else if (level > .5f) Color(0xFFF4A300) else Green, label = "")

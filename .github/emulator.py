@@ -81,6 +81,60 @@ def stream(tag, **p):
     tap("Câmara"); tap("Parar emissão"); time.sleep(2); shot(f"{tag}-7parado")
     check(f"{tag}: sem falhas", "FATAL" not in log())
 
+# ---- Atualização: uma versão antiga encontra a do GitHub, transfere-a e instala-a
+def ver(): m = re.search(r"versionName=(\S+)", adb("shell", f"dumpsys package {PKG}")); return m and m.group(1)
+print("\n===== atualização", flush=True)
+adb("uninstall", PKG); adb("install", "-g", "old.apk", t=200); adb("shell", f"cmd locale set-app-locales {PKG} --user 0 --locales pt-PT"); adb("shell", f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
+print("antes:", ver()); launch(); time.sleep(4); shot("u1-pergunta"); a = last(r"(atualização: .*)"); print(a)
+if a and "HTTP 403" in a: print("GitHub limitou os pedidos deste servidor: teste saltado")
+else:
+    check("atualização: pergunta ao abrir", "Queres atualizar" in ui())
+    adb("shell", "svc wifi enable"); tap("Atualizar"); time.sleep(12); shot("u2-instalar"); print(last(r"(instalador: .*)"))
+    check("atualização: transfere e chama o instalador", "instalador: -1" in log())
+    tap("Atualizar", tries=2, must=False) or tap("Update", tries=2, must=False) or tap("Install", tries=2, must=False); time.sleep(12); print("depois:", ver(), last(r"(instalador: .*)")); shot("u3-depois")
+adb("uninstall", PKG); print(adb("install", "-g", sys.argv[1], t=200)); adb("shell", f"cmd locale set-app-locales {PKG} --user 0 --locales pt-PT")
+
+# ---- Rodar durante a emissão, com a rotação automática do Android desligada
+print("\n===== rodar no ar", flush=True)
+prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264"); launch(); shot("r1-vertical"); tap("Iniciar emissão"); time.sleep(6)
+for k in range(4):
+    adb("emu", "rotate"); time.sleep(6); shot(f"r{k+2}-rodado"); print(k, last(r"(formato \d.*)"), adb("shell", "dumpsys window displays | grep -m1 -oE 'mCurrentRotation=\\S+|mRotation=\\S+'").strip())
+check("rodar no ar muda o formato", "formato 720x1280 -> 1280x720" in log() and "formato 1280x720 -> 720x1280" in log())
+adb("emu", "rotate"); time.sleep(5); a, b = host_recv("r9"); check("depois de rodar o PC recebe", "video " in a or "video " in b); print(b)
+for _ in range(3): adb("emu", "rotate"); time.sleep(3)
+tap("Parar emissão"); check("rodar: sem falhas", "FATAL" not in log())
+
+# ---- Transmitir o ecrã
+print("\n===== ecrã", flush=True)
+adb("shell", f"appops set {PKG} PROJECT_MEDIA allow")
+def screen(tag, **p):
+    prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, **p); launch(); tap("Ecrã"); time.sleep(1); shot(f"{tag}-1"); tap("Transmitir ecrã por NDI"); time.sleep(3)
+    for n in ("Entire screen", "Start now", "Start", "Share screen", "Começar agora", "Iniciar agora"): tap(n, tries=1, must=False) if last(r"NO AR (.*)") is None else None
+    time.sleep(6); shot(f"{tag}-2noar"); print(last(r"(NO AR .*)"), last(r"(ecrã \d.*)"), last(r"(som: .*)"))
+    adb("shell", "am start -a android.settings.SETTINGS"); time.sleep(4); print(host_recv(tag)[1])
+    check(f"{tag}: envia o ecrã", (last(r"envio fps=([\d.,]+)") or "0").replace(",", ".") > "1", str(last(r"envio (.*)")))
+screen("e1", format="H264"); check("ecrã: som do telemóvel", "som: Som do telemóvel" in log() and "ok=true" in log())
+adb("emu", "rotate"); time.sleep(6); print(host_recv("e1r")[1]); 
+for _ in range(3): adb("emu", "rotate"); time.sleep(2)
+launch(); shot("e1-3"); tap("Câmara"); time.sleep(2); shot("e1-4camara")
+screen("e2", format="FULL", follow=True); check("ecrã: sem falhas", "FATAL" not in log())
+
+# ---- Vídeos
+print("\n===== vídeos", flush=True)
+for n in ("barras.mp4", "vertical.mp4"):
+    adb("push", f"tools/{n}", f"/sdcard/Movies/{n}"); adb("shell", f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Movies/{n}"); adb("shell", f"content call --method scan_file --uri content://media --arg /sdcard/Movies/{n}")
+time.sleep(4); q = adb("shell", "content query --uri content://media/external/video/media --projection _id:_display_name"); print(q)
+ids = re.findall(r"_id=(\d+), _display_name=(\S+)", q)
+prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264"); adb("logcat", "-c")
+def view(i): adb("shell", f"am start -W --grant-read-uri-permission -a android.intent.action.VIEW -t video/mp4 -d content://media/external/video/media/{i} -n {PKG}/.MainActivity"); time.sleep(5)
+for i, n in sorted(ids, key=lambda z: z[1]): view(i)
+shot("v1-lista"); x = ui(); check("vídeos: na lista", "barras.mp4" in x); check("vídeos: a tocar", "Pausa" in x)
+tap("Emitir vídeo por NDI"); time.sleep(6); a, b = host_recv("v2"); print(last(r"(NO AR .*)")); check("vídeos: PC recebe imagem", "video " in b)
+m = re.search(r"pico=([\d.]+)", a + b); check("vídeos: PC recebe som", bool(m) and max(map(float, re.findall(r"pico=([\d.]+)", a + b))) > 0.02, a[-160:])
+adb("emu", "rotate"); time.sleep(5); shot("v3-horizontal")
+for _ in range(3): adb("emu", "rotate"); time.sleep(2)
+tap("Parar emissão"); check("vídeos: sem falhas", "FATAL" not in log())
+
 stream("hx", format="H264")
 stream("full", format="FULL")
 # Receção de uma fonte do PC sem passar pelo NAT do emulador (adb reverse)

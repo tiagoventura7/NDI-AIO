@@ -78,6 +78,8 @@ fun SettingsScreen() {
                 choice(t("Débito", "Bitrate"), listOf(0 to "Auto (%.0f Mbps)".format(s.copy(mbps = 0).bitrate / 1e6)) + listOf(5, 8, 12, 20, 35, 50).map { it to "$it Mbps" }, s.mbps) { v -> cam { it.copy(mbps = v) } }
                 toggle(t("Enviar também proxy", "Also send proxy"), t("Imagem reduzida para multiviews e pré-visualizações", "Small image for multiviews and previews"), s.proxy) { v -> cam { it.copy(proxy = v) } }
             }
+            choice(t("Rotação do ecrã", "Screen rotation"), listOf(0 to t("Automática", "Automatic"), 1 to t("Horizontal", "Landscape"), 2 to t("Vertical", "Portrait")), s.rotate, true) { v -> Store.edit { it.copy(rotate = v) } }
+            toggle(t("Fixar a orientação durante a emissão", "Lock orientation while streaming"), t("Desligado: ao rodar o telemóvel, o vídeo passa de horizontal a vertical sem parar", "Off: rotating the phone switches the video between landscape and portrait without stopping"), s.rotateLock, true) { v -> Store.edit { it.copy(rotateLock = v) } }
             toggle(t("Estabilização digital", "Digital stabilisation"), t("Pode aumentar o atraso e recortar a imagem", "May add latency and crop the image"), s.stabilize) { v -> cam { it.copy(stabilize = v) } }
             toggle(t("Evitar cintilação (50 Hz)", "Anti-flicker (50 Hz)"), null, s.antibanding) { v -> cam { it.copy(antibanding = v) } }
         }
@@ -110,6 +112,14 @@ fun SettingsScreen() {
         }
         section(t("ACERCA", "ABOUT")) {
             Text("NDI-AIO ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold)
+            val u by Updater.state.collectAsState()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button({ if (u.release != null) Updater.state.value = u.copy(ask = true) else Updater.check(true) }, enabled = !u.checking && u.progress == null) {
+                    Text(u.release?.let { t("Atualizar para ${it.version}", "Update to ${it.version}") } ?: t("Procurar atualizações", "Check for updates"))
+                }
+                Text(when { u.checking -> t("A procurar…", "Checking…"); u.error != null -> u.error!!; u.release != null -> t("Há uma versão nova", "New version available"); u.checked -> t("Tens a versão mais recente", "You are up to date"); else -> "" },
+                    Modifier.padding(start = 12.dp), if (u.error != null) Red else Dim, fontSize = 12.sp)
+            }
             Text(version, color = Dim, fontSize = 12.sp)
             Text(t("NDI® é uma marca registada da Vizrt NDI AB. App independente, sem ligação à Vizrt.", "NDI® is a registered trademark of Vizrt NDI AB. Independent app, not affiliated with Vizrt."), color = Dim, fontSize = 12.sp)
             Text("ndi.video", Modifier.clickable { uri.openUri("https://ndi.video/") }, Accent, fontSize = 13.sp)

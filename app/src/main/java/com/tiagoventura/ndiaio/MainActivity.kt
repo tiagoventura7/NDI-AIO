@@ -1,10 +1,12 @@
 package com.tiagoventura.ndiaio
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -22,6 +24,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
@@ -57,6 +61,22 @@ class MainActivity : ComponentActivity() {
     var cameraWanted = true
         set(v) { field = v; sync() }
 
+    /** Separador pedido de fora: vídeos partilhados de outra app. */
+    val wantTab = kotlinx.coroutines.flow.MutableStateFlow(-1)
+    private fun shared(i: Intent?) {
+        if (i == null || i.type?.startsWith("video/") != true) return
+        @Suppress("DEPRECATION")
+        val list = when (i.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(i.data)
+            Intent.ACTION_SEND -> listOfNotNull(i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+            else -> emptyList()
+        }.filter { it.scheme == "content" }
+        if (list.isEmpty()) return
+        Player.add(list); wantTab.value = 4
+    }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); shared(i) }
+
     private val listener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
@@ -64,7 +84,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun rotate() { Engine.rotation = windowManager.defaultDisplay.rotation }
+    private fun rotate() { if (visible) Engine.rotation = windowManager.defaultDisplay.rotation }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -72,6 +92,7 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         (getSystemService(DISPLAY_SERVICE) as DisplayManager).registerDisplayListener(listener, null)
         rotate()
+        if (b == null) shared(intent)
         Engine.onStopped = { runOnUiThread { sync() } }
         setContent {
             MaterialTheme(darkColorScheme(primary = Accent, onPrimary = Color.Black, background = Bg, surface = Bg, surfaceContainer = Panel,
@@ -81,8 +102,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() { super.onStart(); visible = true; rotate(); sync() }
-    override fun onStop() { super.onStop(); visible = false; sync() }
+    override fun onStart() { super.onStart(); visible = true; rotate(); sync(); if (!Engine.state.value.live) Updater.check(false) }
+    override fun onStop() {
+        super.onStop(); visible = false; sync()
+        if (Engine.state.value.let { !it.live || it.kind != Kind.VIDEO }) Player.pause()
+    }
     override fun onDestroy() {
         (getSystemService(DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(listener)
         super.onDestroy()
@@ -91,12 +115,19 @@ class MainActivity : ComponentActivity() {
     /** A câmara fica aberta enquanto estiver no ecrã ou em emissão. */
     fun sync() {
         val s = Engine.state.value
-        if (visible && cameraWanted) { if (!s.open) Engine.openCamera() }
-        else if (!s.live) Engine.closeCamera()
+        val other = s.live && s.kind != Kind.CAMERA
+        if (visible && cameraWanted && !other) { if (!s.open) Engine.openCamera() }
+        else if (!s.live || other) Engine.closeCamera()
     }
 
-    fun lockOrientation(on: Boolean) {
-        requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_LOCKED else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+    /** Segue o sensor mesmo com a rotação automática do Android desligada, como as apps de câmara. */
+    fun orientation(mode: Int, lock: Boolean) {
+        requestedOrientation = when {
+            lock -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
+            mode == 1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            mode == 2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        }
     }
 }
 
@@ -117,9 +148,14 @@ fun Root(a: MainActivity) {
         ask.launch(p.filter { a.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }.toTypedArray())
     }
     LaunchedEffect(Unit) { if (!granted) request() }
+    val want by a.wantTab.collectAsState()
+    LaunchedEffect(want) { if (want >= 0) { tab = want; viewing = null; a.wantTab.value = -1 } }
     LaunchedEffect(tab, viewing) { a.cameraWanted = tab == 0 && viewing == null }
-    // Durante a emissão o formato da imagem não pode mudar, por isso o ecrã deixa de rodar.
-    LaunchedEffect(live.live, viewing) { a.lockOrientation(live.live && viewing == null) }
+    LaunchedEffect(live.live, live.kind) { a.sync() }
+    LaunchedEffect(live.live, viewing, set.rotate, set.rotateLock) {
+        if (viewing != null) a.orientation(0, false) else a.orientation(set.rotate, live.live && live.kind == Kind.CAMERA && set.rotateLock)
+    }
+    UpdateDialog()
 
     viewing?.let { s ->
         BackHandler { viewing = null }
@@ -131,10 +167,12 @@ fun Root(a: MainActivity) {
 
     val tabs = listOf(
         Triple(t("Câmara", "Camera"), Icons.Rounded.Videocam, 0),
+        Triple(t("Ecrã", "Screen"), Icons.Rounded.ScreenShare, 3),
+        Triple(t("Vídeos", "Videos"), Icons.Rounded.Movie, 4),
         Triple(t("Fontes", "Sources"), Icons.Rounded.Cast, 1),
         Triple(t("Definições", "Settings"), Icons.Rounded.Settings, 2),
     )
-    val full = tab == 0 && granted && set.full
+    val full = tab == 0 && granted && set.full && !(live.live && live.kind != Kind.CAMERA)
     DisposableEffect(full) {
         val c = WindowCompat.getInsetsController(a.window, a.window.decorView)
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -146,6 +184,8 @@ fun Root(a: MainActivity) {
         when (tab) {
             0 -> CameraScreen(granted, ::request) { black = true }
             1 -> SourcesScreen { viewing = it }
+            3 -> ScreenTab()
+            4 -> VideoTab()
             else -> SettingsScreen()
         }
     }

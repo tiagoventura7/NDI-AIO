@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -31,7 +31,7 @@ jobs:
           gh release upload "$T" out/*.apk --clobber
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     if: "!startsWith(github.ref, 'refs/tags/')"
     strategy: { fail-fast: false, matrix: { api: [30, 36] } }
     steps:
@@ -39,7 +39,9 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v5
-      - run: ./gradlew --no-daemon -Pemu assembleRelease
+      - run: |
+          ./gradlew -Pemu -Pold assembleRelease; cp app/build/outputs/apk/release/app-release.apk old.apk
+          ./gradlew -Pemu assembleRelease
       # NDI para Linux (vem no pacote cyndilib) como emissor/recetor independente
       - run: |
           (which ffmpeg || (sudo timeout 60 apt-get update -q && sudo timeout 120 apt-get install -yq ffmpeg >/dev/null)) || true  # só para converter capturas

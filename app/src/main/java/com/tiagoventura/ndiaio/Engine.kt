@@ -13,7 +13,10 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest as CR
 import android.hardware.camera2.params.MeteringRectangle
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
+import android.media.projection.MediaProjection
 import android.net.wifi.WifiManager
 import android.opengl.EGLSurface
 import android.opengl.GLES30
@@ -45,11 +48,14 @@ data class Controls(
     val lock: Boolean = false, val torch: Boolean = false, val mirror: Boolean = false, val mute: Boolean = false,
 )
 
+enum class Kind { CAMERA, SCREEN, VIDEO }
+
 data class Live(
     val cams: List<Cam> = emptyList(), val index: Int = 0, val open: Boolean = false, val capture: String = "",
     val live: Boolean = false, val since: Long = 0, val source: String = "", val receivers: Int = 0,
     val program: Boolean = false, val preview: Boolean = false, val fps: Float = 0f, val mbps: Float = 0f,
     val level: Float = 0f, val mic: Boolean = false, val micName: String = "", val micUsb: Boolean = false, val error: String? = null, val portrait: Boolean = false,
+    val kind: Kind = Kind.CAMERA, val size: String = "",
 ) { val cam get() = cams.getOrNull(index) }
 
 /** Câmara → OpenGL → pré-visualização + NDI (HX por MediaCodec, ou UYVY para NDI High Bandwidth). */
@@ -71,14 +77,17 @@ object Engine {
     private var st: SurfaceTexture? = null
     private var pv: EGLSurface? = null
     private var pvW = 0; private var pvH = 0
-    private var out: Output? = null
+    @Volatile private var out: Output? = null
     private var camSize = Size(1920, 1080)
     private var camOrient = 90; private var camFront = false
     private val stm = FloatArray(16); private val mm = FloatArray(16); private val tm = FloatArray(16)
 
     private var n = 0
     @Volatile var rotation = 0
-        set(v) { field = v; if (!state.value.live) state.update { it.copy(portrait = portraitNow()) } }
+        set(v) {
+            val new = v != field
+            field = v; state.update { it.copy(portrait = portraitNow()) }; if (new) reshape()
+        }
 
     // --- só na thread cam ---
     private var device: CameraDevice? = null
@@ -311,17 +320,159 @@ object Engine {
 
     private fun portraitNow() = ((state.value.cam?.orientation ?: 90) % 180 == 90) == (rotation % 2 == 0)
 
+    // ===================== Ecrã e vídeos =====================
+
+    /** Imagem que não vem da câmara: o ecrã do telemóvel ou um vídeo. Só na thread gl. */
+    private class Feed(val kind: Kind) {
+        val tex = externalTexture()
+        val st = SurfaceTexture(tex)
+        val surface = Surface(st)
+        var w = 1920; var h = 1080
+        var fresh = false; var any = false
+        val m = FloatArray(16)
+        init { st.setOnFrameAvailableListener({ fresh = true }, gl) }
+        fun take(): Boolean {
+            if (!fresh) return false
+            fresh = false
+            if (runCatching { st.updateTexImage() }.isFailure) return false
+            st.getTransformMatrix(m); any = true
+            return true
+        }
+        fun close() { surface.release(); st.release(); GLES30.glDeleteTextures(1, intArrayOf(tex), 0) }
+    }
+
+    private var screen: Feed? = null
+    private var video: Feed? = null
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    /** Verdadeiro quando a pré-visualização pertence ao separador dos vídeos. */
+    @Volatile var videoPreview = false
+        set(v) { field = v; gl.post { ticking() } }
+
+    /**
+     * O ecrã só dá uma imagem nova quando algo muda e um vídeo tem a sua própria cadência,
+     * por isso o envio segue um relógio certo e repete a última imagem quando é preciso.
+     */
+    private var tickAt = 0L
+    private fun ticking() {
+        gl.removeCallbacks(tick)
+        if (out?.kind.let { it != null && it != Kind.CAMERA } || (videoPreview && video != null)) { tickAt = SystemClock.uptimeMillis(); tickN = 0; gl.post(tick) }
+    }
+    private var tickN = 0L
+    private val tick = object : Runnable {
+        override fun run() {
+            val e = egl ?: return
+            val o = out?.takeIf { it.kind != Kind.CAMERA }
+            e.current(null)
+            val v = video; val fresh = v?.take() == true
+            screen?.take()
+            val f = if (o?.kind == Kind.SCREEN) screen else if (o != null) v else null
+            if (o != null && f != null) try { o.draw(e, o.clock(System.nanoTime())) } catch (x: Exception) { Log.w(TAG, "saída: $x") }
+            val p = pv
+            if (videoPreview && p != null && v != null && (fresh || tickN % 10 == 0L)) {
+                e.current(p); paint(v, pvW, pvH, false); e.swap(p)
+            }
+            if (o == null && !(videoPreview && v != null)) return
+            val fps = o?.s?.fps ?: 60
+            var at = tickAt + ++tickN * 1000 / fps
+            val now = SystemClock.uptimeMillis()
+            if (at < now - 200) { tickAt = now; tickN = 0; at = now }
+            gl.postAtTime(this, at)
+        }
+    }
+
+    /** Desenha a imagem inteira, centrada e com faixas pretas se for preciso. */
+    private fun paint(f: Feed, w: Int, h: Int, packed: Boolean) {
+        GLES30.glViewport(0, 0, if (packed) w / 2 else w, h)
+        // Preto em UYVY é (128, 16, 128, 16)
+        if (packed) GLES30.glClearColor(128 / 255f, 16 / 255f, 128 / 255f, 16 / 255f) else GLES30.glClearColor(0f, 0f, 0f, 1f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        if (!f.any) return
+        val k = minOf(w.toFloat() / f.w, h.toFloat() / f.h)
+        val rw = (f.w * k).roundToInt().coerceAtMost(w).let { if (w - it < 8) w else it and 3.inv() }; val rh = (f.h * k).roundToInt().coerceAtMost(h).let { if (h - it < 8) h else it }
+        val x = (w - rw) / 2 and 1.inv(); val y = (h - rh) / 2
+        if (packed) {
+            GLES30.glViewport(x / 2, y, rw / 2, rh)
+            pack.draw(OES_TARGET, f.tex, f.m) { with(Program) { matrix(h); f("px", 1f / rw) } }
+        } else {
+            GLES30.glViewport(x, y, rw, rh)
+            ext.draw(OES_TARGET, f.tex, f.m)
+        }
+    }
+
+    /** Superfície onde o leitor de vídeo desenha. */
+    fun videoSurface(): Surface? = runCatching {
+        onGl { ensureGl().current(null); val f = video ?: Feed(Kind.VIDEO).also { video = it }; ticking(); f.surface }
+    }.onFailure { fail("OpenGL: ${it.message}") }.getOrNull()
+
+    fun videoSize(w: Int, h: Int) { if (w > 0 && h > 0) gl.post { video?.let { it.w = w; it.h = h }; reshape() } }
+
+    private val dm by lazy { ctx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager }
+    @Suppress("DEPRECATION")
+    private fun realSize(): Size { val p = android.graphics.Point(); dm.getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealSize(p); return Size(p.x, p.y) }
+
+    private val displays = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) {}
+        override fun onDisplayRemoved(id: Int) {}
+        // A partir do Android 14 é o próprio sistema que avisa do tamanho (também quando se partilha só uma app).
+        override fun onDisplayChanged(id: Int) { if (id == 0 && Build.VERSION.SDK_INT < 34) realSize().let { screenSize(it.width, it.height) } }
+    }
+
+    /** Só na thread gl. */
+    private fun screenSize(w: Int, h: Int) {
+        val f = screen ?: return
+        if (w <= 0 || h <= 0 || (f.w == w && f.h == h)) return
+        f.w = w; f.h = h
+        val c = capture(w, h)
+        f.st.setDefaultBufferSize(c.width, c.height)
+        runCatching { display?.resize(c.width, c.height, ctx.resources.displayMetrics.densityDpi); display?.surface = f.surface }
+        Log.i(TAG, "ecrã ${w}x$h -> captação ${c.width}x${c.height}")
+        reshape()
+    }
+    private fun capture(w: Int, h: Int): Size {
+        val k = minOf(1f, 3840f / maxOf(w, h))
+        return Size((w * k).toInt() and 1.inv(), (h * k).toInt() and 1.inv())
+    }
+
+    /** Começa a transmitir o ecrã. Chamado pelo serviço, já em primeiro plano, como o Android exige. */
+    fun startScreen(p: MediaProjection) { gl.post {
+        stopNow(false)
+        try {
+            val e = ensureGl(); e.current(null)
+            val z = realSize(); val c = capture(z.width, z.height)
+            val f = Feed(Kind.SCREEN).also { it.w = z.width; it.h = z.height; it.st.setDefaultBufferSize(c.width, c.height) }
+            screen = f; projection = p
+            p.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { if (projection === p) stopNow() }
+                override fun onCapturedContentResize(w: Int, h: Int) = screenSize(w, h)
+            }, gl)
+            display = p.createVirtualDisplay("NDI-AIO", c.width, c.height, ctx.resources.displayMetrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, f.surface, null, gl)
+            if (Build.VERSION.SDK_INT < 34) dm.registerDisplayListener(displays, gl)
+            startNow(Kind.SCREEN)
+        } catch (x: Exception) { fail("${t("Não foi possível captar o ecrã", "Could not capture the screen")}: ${x.message}") }
+        if (out == null) { closeScreen(); StreamService.stop(ctx) }
+    } }
+
+    private fun closeScreen() {
+        runCatching { dm.unregisterDisplayListener(displays) }
+        val p = projection; projection = null
+        runCatching { display?.release() }; display = null
+        runCatching { p?.stop() }
+        egl?.current(null); screen?.close(); screen = null
+    }
+
     private fun frame() {
         val e = egl ?: return; val s = st ?: return
         e.current(null)
         runCatching { s.updateTexImage() }.onFailure { return }
         s.getTransformMatrix(stm)
         if (n++ % 1000 == 0) Log.i(TAG, "câmara: $n fotogramas, ecrã $rotation, sensor $camOrient, matriz ${stm.joinToString(" ") { "%.0f".format(it) }}")
-        out?.let { o ->
+        out?.takeIf { it.kind == Kind.CAMERA }?.let { o ->
             val ts = o.clock(s.timestamp)
             if (o.due(ts)) try { o.draw(e, ts) } catch (x: Exception) { Log.w(TAG, "saída: $x") }
         }
-        pv?.let { p ->
+        if (!videoPreview) pv?.let { p ->
             e.current(p)
             GLES30.glViewport(0, 0, pvW, pvH)
             ext.draw(OES_TARGET, tex, matrix(pvW, pvH))
@@ -341,23 +492,26 @@ object Engine {
     private val audioJob = Runnable { syncMic() }
 
     private fun syncMic() {
-        val wanted = hasMic() && (state.value.open || state.value.live || out != null)
+        val kind = out?.kind
+        val wanted = hasMic() && kind != Kind.VIDEO && (state.value.open || kind != null)
         val s = Store.now
-        val dev = AudioDevices.input(s.mic)
-        val key = listOf(dev?.id, s.channels)
+        val inner = projection.takeIf { kind == Kind.SCREEN && !s.screenMic && Build.VERSION.SDK_INT >= 29 }
+        val dev = if (inner != null) null else AudioDevices.input(s.mic)
+        val key = listOf(dev?.id, s.channels, inner)
         if (!wanted || mic == null || mic?.ok != true || micFor != key) {
             mic?.stop(); mic = null; micFor = null
             if (wanted) {
-                mic = Mic(ctx, dev, s.channels).also { it.muted = controls.value.mute; it.route(audioTo) }; micFor = key
+                mic = Mic(ctx, dev, if (inner != null) 0 else s.channels, inner).also { it.muted = controls.value.mute; it.route(audioTo) }; micFor = key
                 Log.i(TAG, "som: ${mic?.name} usb=${mic?.usb} ok=${mic?.ok} canais=${s.channels}")
             }
         }
-        mic?.gainDb = s.gainDb
+        mic?.gainDb = if (inner != null) 0 else s.gainDb
         state.update { it.copy(mic = mic?.ok == true, micName = mic?.name ?: "", micUsb = mic?.usb == true, level = 0f) }
-        ah.removeCallbacks(meter); if (mic?.ok == true) ah.post(meter)
+        ah.removeCallbacks(meter); if (mic?.ok == true || kind == Kind.VIDEO) ah.post(meter)
     }
     private val meter = object : Runnable {
         override fun run() {
+            if (out?.kind == Kind.VIDEO) { state.update { it.copy(level = Player.level) }; ah.postDelayed(this, 80); return }
             val m = mic ?: return
             if (!m.ok) { syncAudio(); return } // aparelho desligado: volta a escolher
             state.update { it.copy(level = m.level) }
@@ -367,12 +521,13 @@ object Engine {
 
     // ===================== Emissão =====================
 
-    private class Output(val sender: Long, val s: Settings, val w: Int, val h: Int) {
+    private class Output(val sender: Long, val s: Settings, val kind: Kind, val w: Int, val h: Int) {
         var main: Encoder? = null; var proxy: Encoder? = null; var reader: ImageReader? = null
         var hi: EGLSurface? = null; var lo: EGLSurface? = null
         val sent = AtomicLong()
         private var next = 0L; private var n = 0
-        val lw = if (w > h) 640 else 360; val lh = if (w > h) 360 else 640
+        private val k = 640f / maxOf(w, h)
+        val lw = (w * k / 8).roundToInt() * 8; val lh = (h * k / 8).roundToInt() * 8
         val each = if (s.fps > 30) 2 else 1
 
         private var cam0 = 0L; private var sys0 = 0L; private var jumps = 0; private var prev = 0L
@@ -394,71 +549,70 @@ object Engine {
             return true
         }
 
-        fun draw(e: Egl, ts: Long) {
-            hi?.let {
-                e.current(it)
-                if (reader != null) {
-                    GLES30.glViewport(0, 0, w / 2, h)
-                    pack.draw(OES_TARGET, tex, matrix(w, h)) { with(Program) { matrix(h); f("px", 1f / w) } }
-                } else {
-                    GLES30.glViewport(0, 0, w, h)
-                    ext.draw(OES_TARGET, tex, matrix(w, h))
-                }
-                e.time(it, ts); e.swap(it)
-            }
-            lo?.let {
-                if (n++ % each == 0) {
-                    e.current(it); GLES30.glViewport(0, 0, lw, lh)
-                    ext.draw(OES_TARGET, tex, matrix(lw, lh)); e.time(it, ts); e.swap(it)
-                }
-            }
+        private fun image(w: Int, h: Int, packed: Boolean) {
+            if (kind != Kind.CAMERA) { paint((if (kind == Kind.SCREEN) screen else video) ?: return, w, h, packed); return }
+            GLES30.glViewport(0, 0, if (packed) w / 2 else w, h)
+            if (packed) pack.draw(OES_TARGET, tex, matrix(w, h)) { with(Program) { matrix(h); f("px", 1f / w) } }
+            else ext.draw(OES_TARGET, tex, matrix(w, h))
         }
+
+        fun draw(e: Egl, ts: Long) {
+            hi?.let { e.current(it); image(w, h, reader != null); e.time(it, ts); e.swap(it) }
+            lo?.let { if (n++ % each == 0) { e.current(it); image(lw, lh, false); e.time(it, ts); e.swap(it) } }
+        }
+    }
+
+    /** Tamanho do vídeo a enviar, conforme a origem e a orientação. */
+    private fun outSize(kind: Kind, s: Settings): Size {
+        if (kind == Kind.CAMERA) return if (portraitNow()) Size(s.height, s.width) else Size(s.width, s.height)
+        val f = (if (kind == Kind.SCREEN) screen else video)
+        if (!s.follow || f == null) return Size(s.width, s.height)
+        // O lado maior fica no limite do formato 16:9 para não exceder os codificadores.
+        val k = minOf(s.height.toFloat() / minOf(f.w, f.h), 3840f / maxOf(f.w, f.h))
+        fun a(v: Int) = ((v * k / 8).roundToInt() * 8).coerceAtLeast(160)
+        return Size(a(f.w), a(f.h))
+    }
+
+    /** Ao rodar durante a emissão, troca o formato do vídeo sem fechar a fonte NDI. */
+    private fun reshape() { gl.removeCallbacks(reshapeNow); gl.postDelayed(reshapeNow, 350) }
+    private val reshapeNow = Runnable {
+        val o = out ?: return@Runnable; val e = egl ?: return@Runnable
+        val z = outSize(o.kind, o.s)
+        if (z.width == o.w && z.height == o.h) return@Runnable
+        close(o, e)
+        try {
+            out = build(o.sender, o.s, o.kind, z, e)
+            lastF = 0; lastB = 0
+            state.update { it.copy(size = "${z.width}×${z.height}") }
+            Log.i(TAG, "formato ${o.w}x${o.h} -> ${z.width}x${z.height}")
+        } catch (x: Exception) { Log.w(TAG, "formato: $x"); fail(t("O telemóvel não suporta este formato", "This phone does not support this format")); out = o; stopNow() }
     }
 
     private val sendThread by lazy { Handler(HandlerThread("ndi-send", android.os.Process.THREAD_PRIORITY_DISPLAY).apply { start() }.looper) }
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
 
-    fun start() { gl.post { startNow() } }
+    fun start() { gl.post { if (state.value.open) startNow(Kind.CAMERA) } }
+    fun startVideo() { gl.post { if (video != null) { startNow(Kind.VIDEO); ticking() } } }
 
-    private fun startNow() {
-        if (out != null || !state.value.open) return
+    private fun startNow(kind: Kind) {
+        if (out != null) return
         val e = ensureGl(); val s = Store.now
         if (!Ndi.acquire()) { fail("NDI: ${Ndi.error}"); return }
-        val h = Native.sendCreate(s.sourceName.trim().ifEmpty { "Camera" }, s.groups.list())
+        val h = Native.sendCreate(when (kind) {
+            Kind.CAMERA -> s.sourceName.trim().ifEmpty { "Camera" }; Kind.SCREEN -> t("Ecrã", "Screen"); Kind.VIDEO -> t("Vídeo", "Video")
+        }, s.groups.list())
         if (h == 0L) { Ndi.release(); fail(t("Não foi possível criar a fonte NDI", "Could not create the NDI source")); return }
-        val port = portraitNow()
-        val o = Output(h, s, if (port) s.height else s.width, if (port) s.width else s.height)
-        try {
-            if (s.format == Format.FULL) {
-                o.reader = ImageReader.newInstance(o.w / 2, o.h, PixelFormat.RGBA_8888, 3).apply {
-                    setOnImageAvailableListener({ r ->
-                        r.acquireLatestImage()?.use { i ->
-                            val p = i.planes[0]
-                            Native.sendUyvy(h, p.buffer, o.w, o.h, p.rowStride, s.fps * 1000, 1000)
-                            o.sent.incrementAndGet()
-                        }
-                    }, sendThread)
-                }
-                o.hi = e.window(o.reader!!.surface)
-            } else {
-                val hevc = s.format == Format.HEVC
-                o.main = Encoder(h, hevc, false, o.w, o.h, s.fps, s.bitrate)
-                o.hi = e.window(o.main!!.surface)
-                // A versão reduzida serve os recetores em baixa largura de banda (multiview, pré-visualização).
-                if (s.proxy) runCatching {
-                    o.proxy = Encoder(h, hevc, true, o.lw, o.lh, s.fps / o.each, 1_000_000)
-                    o.lo = e.window(o.proxy!!.surface)
-                }.onFailure { Log.w(TAG, "proxy: $it") }
-            }
-            checkNotNull(o.hi) { "EGL" }
-        } catch (x: Exception) {
-            free(o, e)
+        val z = outSize(kind, s)
+        val o = try { build(h, s, kind, z, e) } catch (x: Exception) {
+            Log.w(TAG, "saída: $x")
+            Native.sendDestroy(h); Ndi.release()
             fail("${t("O telemóvel não suporta este formato", "This phone does not support this format")}: ${s.format.label} ${s.height}p${s.fps}")
             return
         }
         out = o
-        ah.post { audioTo = h; mic?.route(h); syncMic() }
+        if (kind == Kind.VIDEO) Player.route(h)
+        ah.post { audioTo = if (kind == Kind.VIDEO) 0 else h; mic?.route(audioTo); syncMic() }
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ndiaio:live").apply { setReferenceCounted(false); acquire(12 * 3600_000L) }
         @Suppress("DEPRECATION")
@@ -466,11 +620,12 @@ object Engine {
             if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ndiaio:live")
             .apply { setReferenceCounted(false); runCatching { acquire() } }
         state.update {
-            it.copy(live = true, since = SystemClock.elapsedRealtime(), error = null,
+            it.copy(live = true, kind = kind, size = "${z.width}×${z.height}", since = SystemClock.elapsedRealtime(), error = null,
                 source = String(Native.sendName(h)).substringBefore('\t'), fps = 0f, mbps = 0f)
         }
         Log.i(TAG, "NO AR ${state.value.source} ${o.w}x${o.h} ${s.format}")
         StreamService.start(ctx)
+        ticking()
         last = SystemClock.elapsedRealtime(); lastF = 0; lastB = 0
         gl.postDelayed(stats, 250)
     }
@@ -496,34 +651,73 @@ object Engine {
         }
     }
 
+    /** Cria os codificadores (HX) ou o leitor de imagem (High Bandwidth) para um tamanho. */
+    private fun build(h: Long, s: Settings, kind: Kind, z: Size, e: Egl): Output {
+        val o = Output(h, s, kind, z.width, z.height)
+        try {
+            if (s.format == Format.FULL) {
+                o.reader = ImageReader.newInstance(o.w / 2, o.h, PixelFormat.RGBA_8888, 3).apply {
+                    setOnImageAvailableListener({ r ->
+                        r.acquireLatestImage()?.use { i ->
+                            val p = i.planes[0]
+                            Native.sendUyvy(h, p.buffer, o.w, o.h, p.rowStride, s.fps * 1000, 1000)
+                            o.sent.incrementAndGet()
+                        }
+                    }, sendThread)
+                }
+                o.hi = e.window(o.reader!!.surface)
+            } else {
+                val hevc = s.format == Format.HEVC
+                o.main = Encoder(h, hevc, false, o.w, o.h, s.fps, s.bitrate)
+                o.hi = e.window(o.main!!.surface)
+                // A versão reduzida serve os recetores em baixa largura de banda (multiview, pré-visualização).
+                if (s.proxy) runCatching {
+                    o.proxy = Encoder(h, hevc, true, o.lw, o.lh, s.fps / o.each, 1_000_000)
+                    o.lo = e.window(o.proxy!!.surface)
+                }.onFailure { Log.w(TAG, "proxy: $it") }
+            }
+            checkNotNull(o.hi) { "EGL" }
+            return o
+        } catch (x: Exception) { close(o, e); throw x }
+    }
+
+    private fun close(o: Output, e: Egl) {
+        e.destroy(o.hi); e.destroy(o.lo); o.hi = null; o.lo = null
+        o.main?.stop(); o.proxy?.stop(); o.main = null; o.proxy = null
+        o.reader?.let { r ->
+            r.setOnImageAvailableListener(null, null)
+            val l = CountDownLatch(1); sendThread.post { l.countDown() }; l.await(2, TimeUnit.SECONDS)
+            r.close()
+        }
+        o.reader = null
+    }
+
     fun stop() { gl.post { stopNow() } }
 
-    private fun stopNow() {
+    private fun stopNow(service: Boolean = true) {
         val o = out ?: return
         out = null
         gl.removeCallbacks(stats)
         egl?.let { free(o, it) }
+        if (o.kind == Kind.SCREEN) closeScreen()
+        syncAudio()
         runCatching { wake?.release() }; runCatching { wifi?.release() }
-        state.update { it.copy(live = false, receivers = 0, program = false, preview = false, fps = 0f, mbps = 0f, portrait = portraitNow()) }
+        state.update { it.copy(live = false, kind = Kind.CAMERA, receivers = 0, program = false, preview = false, fps = 0f, mbps = 0f, portrait = portraitNow()) }
         if (Store.now.tallyLight) ch.post { apply() }
-        StreamService.stop(ctx)
+        if (service) StreamService.stop(ctx)
+        ticking()
         onStopped?.invoke()
     }
     /** Chamado depois de parar, para fechar a câmara se a app estiver em segundo plano. */
     var onStopped: (() -> Unit)? = null
 
     private fun free(o: Output, e: Egl) {
+        Player.route(0)
         // O som deixa de usar o emissor antes de este ser destruído.
         val quiet = CountDownLatch(1)
         ah.post { audioTo = 0; mic?.route(0); quiet.countDown() }
         quiet.await(3, TimeUnit.SECONDS)
-        e.destroy(o.hi); e.destroy(o.lo)
-        o.main?.stop(); o.proxy?.stop()
-        o.reader?.let { r ->
-            r.setOnImageAvailableListener(null, null)
-            val l = CountDownLatch(1); sendThread.post { l.countDown() }; l.await(2, TimeUnit.SECONDS)
-            r.close()
-        }
+        close(o, e)
         Native.sendDestroy(o.sender)
         Ndi.release()
     }

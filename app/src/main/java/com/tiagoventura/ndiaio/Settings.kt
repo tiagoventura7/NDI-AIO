@@ -27,6 +27,11 @@ data class Settings(
     val full: Boolean = false,
     val fullFill: Boolean = false,
     val tallyLight: Boolean = false,
+    val rotate: Int = 0,             // 0 = com o sensor, 1 = horizontal, 2 = vertical
+    val rotateLock: Boolean = false, // fixa a orientação durante a emissão
+    val follow: Boolean = false,     // ecrã e vídeos: false = 16:9 horizontal, true = formato da imagem
+    val screenMic: Boolean = false,  // ecrã: false = som do telemóvel, true = microfone
+    val loop: Boolean = true,
     val gainDb: Int = 0,
     val groups: String = "",
     val ips: String = "",
@@ -66,7 +71,8 @@ object Store {
             p.getBoolean("proxy", d.proxy), p.getBoolean("stabilize", d.stabilize),
             p.getBoolean("antibanding", d.antibanding), p.getInt("channels", 0),
             p.getString("micKey", "")!!, p.getString("output", "")!!,
-            p.getBoolean("full", false), p.getBoolean("fullFill", false), p.getBoolean("tallyLight", false), p.getInt("gain", 0),
+            p.getBoolean("full", false), p.getBoolean("fullFill", false), p.getBoolean("tallyLight", false),
+            p.getInt("rotate", 0), p.getBoolean("rotateLock", false), p.getBoolean("follow", false), p.getBoolean("screenMic", false), p.getBoolean("loop", true), p.getInt("gain", 0),
             p.getString("groups", "")!!, p.getString("ips", "")!!, p.getString("discovery", "")!!,
             p.getString("vendorName", "")!!, p.getString("vendorId", "")!!,
             p.getBoolean("viewerLow", false), p.getBoolean("viewerFill", false),
@@ -83,6 +89,7 @@ object Store {
             .putBoolean("antibanding", s.antibanding).putInt("channels", s.channels)
             .putString("micKey", s.mic).putString("output", s.output)
             .putBoolean("full", s.full).putBoolean("fullFill", s.fullFill).putBoolean("tallyLight", s.tallyLight)
+            .putInt("rotate", s.rotate).putBoolean("rotateLock", s.rotateLock).putBoolean("follow", s.follow).putBoolean("screenMic", s.screenMic).putBoolean("loop", s.loop)
             .putInt("gain", s.gainDb)
             .putString("groups", s.groups).putString("ips", s.ips).putString("discovery", s.discovery)
             .putString("vendorName", s.vendorName).putString("vendorId", s.vendorId)
