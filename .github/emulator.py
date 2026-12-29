@@ -176,8 +176,8 @@ def resto():
     prefs(source="Camara", machine="S25-TESTE"); launch(); tap("Definições"); shot("def-1"); adb("shell", "input swipe 500 1800 500 400 300"); time.sleep(1); shot("def-2")
     for i in range(2): adb("shell", "input swipe 500 1800 500 300 200")
     time.sleep(1); shot("def-3")
-    send.kill(); print(open("send.log").read()[-300:])
 if "[videos]" not in os.environ.get("MSG", ""): resto()
+send.kill(); print(open("send.log").read()[-300:])
 open("shots/log.txt", "w").write(log()[-400000:])
 import shutil
 for f in os.listdir("shots") if shutil.which("ffmpeg") else []:
