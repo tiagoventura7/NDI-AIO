@@ -10,11 +10,11 @@ def shot(n):
     with open(f"shots/{n}.png", "wb") as f: sp.run(["adb", "exec-out", "screencap", "-p"], stdout=f, timeout=40)
 def ui():
     adb("shell", "uiautomator dump /sdcard/u.xml"); return adb("shell", "cat /sdcard/u.xml")
-def tap(name, tries=6, must=True):
+def tap(name, tries=6, must=True, exact=False):
     for _ in range(tries):
         for m in re.finditer(r'<node [^>]*>', ui()):
             n = m.group(0)
-            if re.search(r'(text|content-desc)="[^"]*%s[^"]*"' % re.escape(name), n):
+            if re.search(r'(text|content-desc)="%s"' % (re.escape(name) if exact else '[^"]*' + re.escape(name) + '[^"]*'), n):
                 x = list(map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n).groups()))
                 adb("shell", f"input tap {(x[0]+x[2])//2} {(x[1]+x[3])//2}"); time.sleep(1.5); return True
         time.sleep(1.5)
@@ -91,7 +91,7 @@ else:
     check("atualização: pergunta ao abrir", "Queres atualizar" in ui())
     adb("shell", "svc wifi enable"); tap("Atualizar"); time.sleep(12); shot("u2-instalar"); print(last(r"(instalador: .*)"))
     check("atualização: transfere e chama o instalador", "instalador: -1" in log())
-    tap("Atualizar", tries=2, must=False) or tap("Update", tries=2, must=False) or tap("Install", tries=2, must=False); time.sleep(12); print("depois:", ver(), last(r"(instalador: .*)")); shot("u3-depois")
+    tap("Instalar", tries=1, must=False) or tap("Update", tries=2, must=False) or tap("Install", tries=2, must=False) or tap("Instalar", tries=2, must=False); time.sleep(12); check("atualização: instala", ver() not in (None, "0.0.9")); print("depois:", ver(), last(r"(instalador: .*)")); shot("u3-depois")
 adb("uninstall", PKG); print(adb("install", "-g", sys.argv[1], t=200)); adb("shell", f"cmd locale set-app-locales {PKG} --user 0 --locales pt-PT")
 
 # ---- Rodar durante a emissão, com a rotação automática do Android desligada
@@ -108,7 +108,7 @@ tap("Parar emissão"); check("rodar: sem falhas", "FATAL" not in log())
 print("\n===== ecrã", flush=True)
 adb("shell", f"appops set {PKG} PROJECT_MEDIA allow")
 def screen(tag, **p):
-    prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, **p); launch(); tap("Ecrã"); time.sleep(1); shot(f"{tag}-1"); tap("Transmitir ecrã por NDI"); time.sleep(3)
+    prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, **p); launch(); tap("Ecrã", exact=True); time.sleep(1); shot(f"{tag}-1"); tap("Transmitir ecrã por NDI"); time.sleep(3)
     for n in ("Entire screen", "Start now", "Start", "Share screen", "Começar agora", "Iniciar agora"): tap(n, tries=1, must=False) if last(r"NO AR (.*)") is None else None
     time.sleep(6); shot(f"{tag}-2noar"); print(last(r"(NO AR .*)"), last(r"(ecrã \d.*)"), last(r"(som: .*)"))
     adb("shell", "am start -a android.settings.SETTINGS"); time.sleep(4); print(host_recv(tag)[1])
@@ -116,7 +116,7 @@ def screen(tag, **p):
 screen("e1", format="H264"); check("ecrã: som do telemóvel", "som: Som do telemóvel" in log() and "ok=true" in log())
 adb("emu", "rotate"); time.sleep(6); print(host_recv("e1r")[1]); 
 for _ in range(3): adb("emu", "rotate"); time.sleep(2)
-launch(); shot("e1-3"); tap("Câmara"); time.sleep(2); shot("e1-4camara")
+launch(); shot("e1-3"); tap("Câmara", exact=True); time.sleep(2); shot("e1-4camara")
 screen("e2", format="FULL", follow=True); check("ecrã: sem falhas", "FATAL" not in log())
 
 # ---- Vídeos
@@ -126,8 +126,10 @@ for n in ("barras.mp4", "vertical.mp4"):
 time.sleep(4); q = adb("shell", "content query --uri content://media/external/video/media --projection _id:_display_name"); print(q)
 ids = re.findall(r"_id=(\d+), _display_name=(\S+)", q)
 prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264"); adb("logcat", "-c")
-def view(i): adb("shell", f"am start -W --grant-read-uri-permission -a android.intent.action.VIEW -t video/mp4 -d content://media/external/video/media/{i} -n {PKG}/.MainActivity"); time.sleep(5)
-for i, n in sorted(ids, key=lambda z: z[1]): view(i)
+launch(); tap("Vídeos", exact=True); shot("v0-vazio")
+for n in ("barras.mp4", "vertical.mp4"):
+    tap("Ficheiros", exact=True); time.sleep(3); shot("v0-" + n[:4]); tap(n); time.sleep(4)
+print("\n".join(l[33:300] for l in log().splitlines() if "vídeo:" in l))
 shot("v1-lista"); x = ui(); check("vídeos: na lista", "barras.mp4" in x); check("vídeos: a tocar", "Pausa" in x)
 tap("Emitir vídeo por NDI"); time.sleep(6); a, b = host_recv("v2"); print(last(r"(NO AR .*)")); check("vídeos: PC recebe imagem", "video " in b)
 m = re.search(r"pico=([\d.]+)", a + b); check("vídeos: PC recebe som", bool(m) and max(map(float, re.findall(r"pico=([\d.]+)", a + b))) > 0.02, a[-160:])

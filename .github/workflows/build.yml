@@ -17,7 +17,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
       - run: ./gradlew --no-daemon assembleRelease
       - run: |
-          mkdir out; V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          mkdir out; V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -1)
           cp app/build/outputs/apk/release/app-release.apk out/NDI-AIO-$V.apk
           ls -la out; unzip -l out/*.apk | grep '\.so'
       - uses: actions/upload-artifact@v5

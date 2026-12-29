@@ -218,7 +218,7 @@ fun UpdateDialog() {
                 if (busy) {
                     LinearProgressIndicator({ u.progress ?: 0f }, Modifier.fillMaxWidth())
                     Text(if (u.installing) t("A instalar…", "Installing…") else t("A transferir… ", "Downloading… ") + "%.0f%%".format((u.progress ?: 0f) * 100), color = Dim, fontSize = 12.sp)
-                } else if (r.notes.isNotBlank()) Text(r.notes.replace("**", "").replace("\r", "").trim(), color = Dim, fontSize = 13.sp, lineHeight = 18.sp)
+                } else if (r.notes.isNotBlank()) Text(r.notes.replace(Regex("[*\r]"), "").trim(), color = Dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
         },
         confirmButton = { TextButton({ Updater.install() }, enabled = !busy) { Text(t("Atualizar", "Update")) } },
