@@ -129,6 +129,8 @@ prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264"); 
 launch(); tap("Vídeos", exact=True); shot("v0-vazio")
 for n in ("barras.mp4", "vertical.mp4"):
     tap("Ficheiros", exact=True); time.sleep(3); shot("v0-" + n[:4]); tap(n, exact=True); time.sleep(4)
+    m = re.search(r'text="%s"[^>]*bounds="\[(\d+),(\d+)\]' % re.escape(n), ui()) if "Emitir" not in ui() else None
+    if m: adb("shell", f"input tap {int(m[1]) + 60} {int(m[2]) - 250}"); time.sleep(4) # Android 11: só a miniatura reage
 print("\n".join(l[33:300] for l in log().splitlines() if "vídeo:" in l))
 x = ui(); check("vídeos: na lista", "barras.mp4" in x and "vertical.mp4" in x); tap("Reproduzir", exact=True, tries=2, must=False); shot("v1-lista"); x = ui(); check("vídeos: a tocar", "Pausa" in x)
 tap("Emitir vídeo por NDI"); time.sleep(6); a, b = host_recv("v2"); print(last(r"(NO AR .*)")); check("vídeos: PC recebe imagem", "video " in b)
