@@ -114,9 +114,9 @@ def screen(tag, **p):
     adb("shell", "am start -a android.settings.SETTINGS"); time.sleep(4); print(host_recv(tag)[1])
     check(f"{tag}: envia o ecrã", (last(r"envio fps=([\d.,]+)") or "0").replace(",", ".") > "1", str(last(r"envio (.*)")))
 screen("e1", format="H264"); check("ecrã: som do telemóvel", "som: Som do telemóvel" in log() and "ok=true" in log())
-adb("emu", "rotate"); time.sleep(6); print(host_recv("e1r")[1]); 
+adb("shell", "settings put system accelerometer_rotation 1; am start -a android.settings.SETTINGS"); adb("emu", "rotate"); time.sleep(7); print(last(r"(ecrã \d+x.*)")); print(host_recv("e1r")[1]); 
 for _ in range(3): adb("emu", "rotate"); time.sleep(2)
-launch(); shot("e1-3"); tap("Câmara", exact=True); time.sleep(2); shot("e1-4camara")
+adb("shell", "settings put system accelerometer_rotation 0; settings put system user_rotation 0"); launch(); shot("e1-3"); tap("Câmara", exact=True); time.sleep(2); shot("e1-4camara")
 screen("e2", format="FULL", follow=True); check("ecrã: sem falhas", "FATAL" not in log())
 
 # ---- Vídeos
@@ -128,7 +128,7 @@ ids = re.findall(r"_id=(\d+), _display_name=(\S+)", q)
 prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264"); adb("logcat", "-c")
 launch(); tap("Vídeos", exact=True); shot("v0-vazio")
 for n in ("barras.mp4", "vertical.mp4"):
-    tap("Ficheiros", exact=True); time.sleep(3); shot("v0-" + n[:4]); tap(n); time.sleep(4)
+    tap("Ficheiros", exact=True); time.sleep(3); shot("v0-" + n[:4]); tap(n, exact=True); time.sleep(4)
 print("\n".join(l[33:300] for l in log().splitlines() if "vídeo:" in l))
 shot("v1-lista"); x = ui(); check("vídeos: na lista", "barras.mp4" in x); check("vídeos: a tocar", "Pausa" in x)
 tap("Emitir vídeo por NDI"); time.sleep(6); a, b = host_recv("v2"); print(last(r"(NO AR .*)")); check("vídeos: PC recebe imagem", "video " in b)

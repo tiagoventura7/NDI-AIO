@@ -1,14 +1,13 @@
-Instala o **NDI-AIO-0.2.0.apk** por cima da versão anterior: as definições mantêm-se.
-
 **Novidades**
-- **Ecrã inteiro:** a imagem ocupa o ecrã e os comandos ficam por cima. O botão no canto alterna entre *Ecrã inteiro* e *Reduzido*, e a app lembra-se da escolha. Dá também para encher o ecrã ou esconder os comandos.
-- **Tally em destaque:** moldura larga à volta do ecrã e etiqueta PROGRAM (vermelho) ou PREVIEW (verde). Em *Definições → Tally* podes acender o flash quando a câmara está em Program.
-- **Som USB:** as placas e os microfones USB são reconhecidos ao ligar, e em *Auto* passam a ser a entrada usada. Podes trocar de entrada durante a emissão e escolher estéreo, só o canal 1, só o canal 2 ou a soma dos dois.
-- Medidor de som visível antes de emitir.
-- Ao ver uma fonte NDI, podes escolher a saída de som, incluindo USB.
+- **Rodar o telemóvel roda a app**, mesmo com a rotação automática do Android desligada e durante a emissão. O vídeo passa de horizontal a vertical sem fechar a fonte NDI. Nas Definições podes escolher só horizontal, só vertical ou fixar a orientação enquanto emites.
+- **Transmitir ecrã:** novo separador que envia o ecrã do telemóvel por NDI, com o som do telemóvel ou do microfone.
+- **Vídeos:** novo separador para reproduzir vídeos do telemóvel e enviá-los por NDI com som. Tem lista, repetição e barra de tempo, e aceita vídeos partilhados de outras apps.
+- **Atualizações:** a app procura versões novas ao abrir e pergunta se queres atualizar. Também está em Definições, na área Acerca.
 
 **A saber**
-- O som USB ainda não foi testado com aparelhos reais; os emuladores não os simulam.
-- Sem Vendor ID da Vizrt NDI, o NDI HX fica limitado a 30 minutos por emissão. O NDI High Bandwidth não usa esse modo.
+- Esta versão ainda se instala à mão. As seguintes já podem ser instaladas a partir da app.
+- Só se pode emitir uma coisa de cada vez: câmara, ecrã ou vídeo.
+- Vídeos protegidos, como os da Netflix, aparecem a preto na transmissão do ecrã.
+- Sem Vendor ID da Vizrt NDI, o NDI HX fica limitado a 30 minutos por emissão.
 
 NDI® é uma marca registada da Vizrt NDI AB. https://ndi.video/
