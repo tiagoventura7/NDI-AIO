@@ -9,6 +9,8 @@ Funciona em qualquer telemóvel com Android 8 ou superior.
 |---|---|---|---|
 | ![Câmara](docs/prints/camara.png) | ![Fontes](docs/prints/fontes.png) | ![Visualizador](docs/prints/visor.png) | ![Definições](docs/prints/definicoes.png) |
 
+![Ecrã inteiro](docs/prints/ecra-inteiro.png)
+
 ![Câmara na horizontal](docs/prints/horizontal.png)
 
 ## Câmara
@@ -17,15 +19,16 @@ Funciona em qualquer telemóvel com Android 8 ou superior.
 - 540p, 720p, 1080p, 1440p e 4K, a 24, 25, 30, 50 ou 60 fps (o que a câmara do telemóvel permitir)
 - Vertical ou horizontal; a orientação fica fixa durante a emissão
 - Zoom, foco automático, por toque ou manual, exposição, balanço de brancos, bloqueio AE/AF, luz, espelho e grelha
-- Microfone interno, USB ou Bluetooth, com ganho e medidor
-- Tally de Program e Preview, número de recetores, fps e débito
+- Ecrã inteiro com os comandos por cima da imagem, ou modo reduzido
+- Microfone interno, placas e microfones USB, ou Bluetooth, com escolha de canais, ganho e medidor
+- Tally de Program e Preview em destaque (e no flash, se quiseres), número de recetores, fps e débito
 - Emissão em segundo plano e modo de ecrã preto
 
 ## Fontes
 
 - Descoberta automática, por endereço IP ou por Discovery Server, com grupos
 - Abre NDI High Bandwidth, HX2 e HX3 (H.264/HEVC, som AAC)
-- Som, qualidade proxy, encher ecrã, tally e PTZ com Presets
+- Som com escolha de saída (incluindo USB), qualidade proxy, encher ecrã, tally e PTZ com Presets
 
 ## Formatos e licença do NDI HX
 

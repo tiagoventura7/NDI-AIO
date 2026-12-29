@@ -103,14 +103,15 @@ fun FullCamera(black: () -> Unit, go: (Int) -> Unit) {
     val wide = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     BackHandler { if (clean) clean = false else Store.edit { it.copy(full = false) } }
     Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
-        Preview(live, c, grid, s.fullFill)
+        Preview(live, c, grid, s.fullFill, false)
+        if (live.program || live.preview) Box(Modifier.fillMaxSize().border(10.dp, if (live.program) Red else Green))
         if (clean) {
             Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { clean = false })
             return@Box
         }
         val safe = Modifier.windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.systemGestures.only(WindowInsetsSides.Bottom)))
         Box(Modifier.fillMaxSize().then(safe).padding(10.dp)) {
-            Column(Modifier.align(Alignment.TopStart)) { Status(live, s) }
+            Column(Modifier.align(Alignment.TopStart).padding(6.dp)) { Status(live, s, wide && tool.isNotEmpty()) }
             val top: @Composable () -> Unit = {
                 Mini(Icons.Rounded.FullscreenExit, t("Reduzido", "Reduced")) { Store.edit { it.copy(full = false) } }
                 Mini(Icons.Rounded.AspectRatio, t("Encher ecrã", "Fill screen"), s.fullFill) { Store.edit { it.copy(fullFill = !it.fullFill) } }
@@ -169,7 +170,7 @@ private fun Tools(tool: String, live: Live, c: Controls, grid: Boolean, pick: (S
 fun channelNames() = listOf(0 to t("Estéreo", "Stereo"), 1 to t("Só canal 1", "Channel 1 only"), 2 to t("Só canal 2", "Channel 2 only"), 3 to t("Soma 1+2", "Mix 1+2"))
 
 @Composable
-private fun Preview(live: Live, c: Controls, grid: Boolean, fill: Boolean) {
+private fun Preview(live: Live, c: Controls, grid: Boolean, fill: Boolean, frame: Boolean = true) {
     val tally = when { live.program -> Red; live.preview -> Green; else -> Color.Transparent }
     var mark by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(mark) { if (mark != null) { delay(1500); mark = null } }
@@ -208,12 +209,12 @@ private fun Preview(live: Live, c: Controls, grid: Boolean, fill: Boolean) {
             }
             mark?.let { drawCircle(Accent, 34.dp.toPx(), it, style = Stroke(2.dp.toPx())) }
         }
-        Box(Modifier.fillMaxSize().border(8.dp, tally))
+        if (frame) Box(Modifier.fillMaxSize().border(8.dp, tally))
     }
 }
 
 @Composable
-private fun Status(live: Live, s: Settings) {
+private fun Status(live: Live, s: Settings, compact: Boolean = false) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(live.live) { while (true) { now = SystemClock.elapsedRealtime(); delay(500) } }
     @Composable fun chip(text: String, bg: Color = Color.Black.copy(.6f), fg: Color = Color.White) =
@@ -227,9 +228,9 @@ private fun Status(live: Live, s: Settings) {
             chip("● ${t("NO AR", "LIVE")} ${clock(up)}", Red)
             chip("${live.receivers} ${if (live.receivers == 1) t("recetor", "receiver") else t("recetores", "receivers")}")
         }
-        chip(live.source)
-        chip("${s.format.label} · ${s.height}p · %.0f fps".format(live.fps) + if (live.mbps > 0) " · %.1f Mbps".format(live.mbps) else "")
-        if (s.format != Format.FULL && !s.licensed) {
+        if (!compact) chip(live.source)
+        if (!compact) chip("${s.format.label} · ${s.height}p · %.0f fps".format(live.fps) + if (live.mbps > 0) " · %.1f Mbps".format(live.mbps) else "")
+        if (s.format != Format.FULL && !s.licensed && (!compact || up > HX_TRIAL_MS - 5 * 60_000)) {
             val left = (HX_TRIAL_MS - up).coerceAtLeast(0)
             chip(if (left > 0) t("HX em teste: restam ", "HX trial: ") + clock(left) + t("", " left") else t("Limite do teste HX atingido", "HX trial limit reached"),
                 if (left < 5 * 60_000) Color(0xFFB45309) else Color.Black.copy(.6f))

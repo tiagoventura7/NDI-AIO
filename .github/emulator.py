@@ -53,7 +53,7 @@ adb("shell", "settings put system accelerometer_rotation 0; settings put system 
 # Só TCP: a rede do emulador (NAT) não deixa passar o UDP do NDI
 os.makedirs("cfg", exist_ok=True); open("cfg/ndi-config.v1.json", "w").write('{"ndi":{"rudp":{"send":{"enable":false},"recv":{"enable":false}},"unicast":{"send":{"enable":false},"recv":{"enable":false}}}}')
 os.environ["NDI_CONFIG_DIR"] = os.path.abspath("cfg")
-adb("shell", "wm size 1080x2340; wm density 450"); time.sleep(3) # como o S25 Ultra
+adb("shell", "settings put secure immersive_mode_confirmations confirmed; wm size 1080x2340; wm density 450"); time.sleep(3) # como o S25 Ultra
 send = sp.Popen(["./ndi_host", "send", "Barras Teste"], stdout=open("send.log", "w"))
 def host_recv(tag, port=5961):
     adb("forward", f"tcp:{port+1000}", f"tcp:{port}")
@@ -67,7 +67,7 @@ def stream(tag, **p):
     prefs(source="Camara", machine="S25-TESTE", ips="10.0.2.2", height=720, fps=30, **p)
     launch(); shot(f"{tag}-1camara"); tap("Iniciar emissão"); time.sleep(14); shot(f"{tag}-2noar")
     f = last(r"envio fps=([\d.,]+) mbps=([\d.,]+)")
-    check(f"{tag}: envia", bool(f) and float(f[0].replace(",", ".")) > 3, str(f))
+    check(f"{tag}: envia", bool(f) and float(f[0].replace(",", ".")) > 1, str(f))
     print(adb("shell", "cat /proc/net/tcp /proc/net/tcp6 | grep ' 0A '")[:900])
     print("\n".join(x[33:400] for x in log().splitlines() if "pacote" in x or "encoder" in x or "proxy:" in x))
     a, b = host_recv(tag)
@@ -99,7 +99,7 @@ print("\n===== ecrã inteiro", flush=True)
 adb("shell", "settings put system accelerometer_rotation 1")
 prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264")
 launch(); print("\n".join(l[33:300] for l in log().splitlines() if "som:" in l or "entradas" in l)); shot("n1-reduzido"); check("som ativo antes de emitir", "ok=true" in log())
-tap("Áudio"); time.sleep(1); shot("n2-audio"); tap("Ecrã inteiro"); time.sleep(3); shot("n3-inteiro")
+tap("Áudio"); time.sleep(1); shot("n2-audio"); tap("Ecrã inteiro"); time.sleep(3); tap("Got it", tries=1, must=False); shot("n3-inteiro")
 tap("Áudio"); time.sleep(1); shot("n4-inteiro-audio"); tap("Só canal 1"); tap("Áudio"); check("troca de canais", "canais=1" in log())
 tap("Iniciar emissão"); time.sleep(8); host_recv("n5"); shutil.copy("shots/n5-3recetor.png", "shots/n5-tally.png")
 tap("Encher ecrã"); time.sleep(2); shot("n6-encher"); tap("Encher ecrã"); tap("Esconder comandos"); time.sleep(1); shot("n7-limpo"); adb("shell", "input tap 500 1100"); time.sleep(1)

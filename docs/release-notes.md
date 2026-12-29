@@ -1,18 +1,14 @@
-Primeira versão de testes do NDI-AIO. Instala o ficheiro **NDI-AIO-0.1.0.apk** no telemóvel (Android 8 ou superior).
+Instala o **NDI-AIO-0.2.0.apk** por cima da versão anterior: as definições mantêm-se.
 
-**Câmara**
-- Envia a câmara e o microfone como fonte NDI, em NDI HX (H.264 ou HEVC) ou NDI High Bandwidth
-- 540p a 4K, 24 a 60 fps, na vertical ou na horizontal, com imagem proxy para multiviews
-- Zoom, foco, exposição, balanço de brancos, bloqueio AE/AF, luz, espelho e grelha
-- Tally (vermelho em Program, verde em Preview), número de recetores, débito e nível de som
-- Continua a emitir com o ecrã desligado ou com outra app aberta
-
-**Fontes**
-- Descobre as fontes NDI da rede e abre-as em ecrã inteiro, com som
-- Tally, qualidade proxy, encher ecrã e controlo PTZ com Presets
+**Novidades**
+- **Ecrã inteiro:** a imagem ocupa o ecrã e os comandos ficam por cima. O botão no canto alterna entre *Ecrã inteiro* e *Reduzido*, e a app lembra-se da escolha. Dá também para encher o ecrã ou esconder os comandos.
+- **Tally em destaque:** moldura larga à volta do ecrã e etiqueta PROGRAM (vermelho) ou PREVIEW (verde). Em *Definições → Tally* podes acender o flash quando a câmara está em Program.
+- **Som USB:** as placas e os microfones USB são reconhecidos ao ligar, e em *Auto* passam a ser a entrada usada. Podes trocar de entrada durante a emissão e escolher estéreo, só o canal 1, só o canal 2 ou a soma dos dois.
+- Medidor de som visível antes de emitir.
+- Ao ver uma fonte NDI, podes escolher a saída de som, incluindo USB.
 
 **A saber**
+- O som USB ainda não foi testado com aparelhos reais; os emuladores não os simulam.
 - Sem Vendor ID da Vizrt NDI, o NDI HX fica limitado a 30 minutos por emissão. O NDI High Bandwidth não usa esse modo.
-- Testada em emuladores com Android 11 e 16. Ainda não foi testada num telemóvel real.
 
 NDI® é uma marca registada da Vizrt NDI AB. https://ndi.video/
