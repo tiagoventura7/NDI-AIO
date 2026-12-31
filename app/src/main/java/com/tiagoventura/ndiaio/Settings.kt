@@ -11,6 +11,33 @@ fun t(pt: String, en: String) = if (Locale.getDefault().language == "pt") pt els
 
 enum class Format(val label: String) { H264("HX · H.264"), HEVC("HX · HEVC"), FULL("NDI High Bandwidth") }
 
+enum class Service(val label: String, val url: String) {
+    YOUTUBE("YouTube", "rtmps://a.rtmps.youtube.com/live2"),
+    TWITCH("Twitch", "rtmp://live.twitch.tv/app"),
+    FACEBOOK("Facebook", "rtmps://live-api-s.facebook.com:443/rtmp"),
+    CUSTOM(t("Outro servidor", "Other server"), ""),
+}
+
+/** Opções da saída RTMP. */
+data class Rtmp(
+    val service: Service = Service.YOUTUBE,
+    val url: String = "",
+    val key: String = "",
+    val height: Int = 0,    // 0 = igual à resolução escolhida
+    val kbps: Int = 0,      // 0 = automático
+    val audioKbps: Int = 128,
+    val gop: Int = 2,
+    val adaptive: Boolean = true,
+) {
+    val address get() = if (service == Service.CUSTOM) url else service.url
+    fun target() = RtmpTarget.parse(address, key).takeIf { service == Service.CUSTOM || key.isNotBlank() }
+    fun videoBps(h: Int, fps: Int): Int {
+        if (kbps > 0) return kbps * 1000
+        val b = (h * 16L / 9 * h * fps * 0.1).toLong().coerceIn(1_500_000, 35_000_000)
+        return (if (service == Service.TWITCH) b.coerceAtMost(6_000_000) else b).toInt()
+    }
+}
+
 data class Settings(
     val sourceName: String = "Camera",
     val machine: String = "",
@@ -40,7 +67,13 @@ data class Settings(
     val vendorId: String = "",
     val viewerLow: Boolean = false,
     val viewerFill: Boolean = false,
+    val ndi: Boolean = true,
+    val rtmpOn: Boolean = false,
+    val rtmp: Rtmp = Rtmp(),
 ) {
+    /** NDI HX sem licença: limitado a 30 minutos. */
+    val trial get() = ndi && format != Format.FULL && !licensed
+    val outputs get() = listOfNotNull("NDI".takeIf { ndi }, "RTMP".takeIf { rtmpOn }).joinToString(" + ")
     val width get() = height * 16 / 9
     val licensed get() = vendorId.isNotBlank()
     val bitrate: Int
@@ -57,6 +90,9 @@ object Store {
     val now get() = flow.value
     private lateinit var ctx: Context
     private val prefs by lazy { ctx.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+
+    /** À parte, para a chave da emissão ficar fora das cópias de segurança (ver res/xml). */
+    private val secret by lazy { ctx.getSharedPreferences("rtmp", Context.MODE_PRIVATE) }
 
     fun init(c: Context) {
         ctx = c
@@ -76,13 +112,21 @@ object Store {
             p.getString("groups", "")!!, p.getString("ips", "")!!, p.getString("discovery", "")!!,
             p.getString("vendorName", "")!!, p.getString("vendorId", "")!!,
             p.getBoolean("viewerLow", false), p.getBoolean("viewerFill", false),
+            p.getBoolean("ndi", true), p.getBoolean("rtmpOn", false),
+            secret.let { x ->
+                Rtmp(runCatching { Service.valueOf(x.getString("service", "")!!) }.getOrDefault(Service.YOUTUBE), x.getString("url", "")!!, x.getString("key", "")!!,
+                    x.getInt("height", 0), x.getInt("kbps", 0), x.getInt("audio", 128), x.getInt("gop", 2), x.getBoolean("adaptive", true))
+            },
         )
     }
 
     fun edit(f: (Settings) -> Settings) {
         val s = f(flow.value)
         flow.value = s
+        s.rtmp.let { r -> secret.edit().putString("service", r.service.name).putString("url", r.url).putString("key", r.key).putInt("height", r.height)
+            .putInt("kbps", r.kbps).putInt("audio", r.audioKbps).putInt("gop", r.gop).putBoolean("adaptive", r.adaptive).apply() }
         prefs.edit()
+            .putBoolean("ndi", s.ndi).putBoolean("rtmpOn", s.rtmpOn)
             .putString("source", s.sourceName).putString("machine", s.machine).putString("format", s.format.name)
             .putInt("height", s.height).putInt("fps", s.fps).putInt("mbps", s.mbps)
             .putBoolean("proxy", s.proxy).putBoolean("stabilize", s.stabilize)

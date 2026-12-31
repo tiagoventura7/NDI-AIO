@@ -234,17 +234,18 @@ private fun Status(live: Live, s: Settings, compact: Boolean = false) {
     if (live.live) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             chip("● ${t("NO AR", "LIVE")} ${clock(up)}", Red)
-            chip("${live.receivers} ${if (live.receivers == 1) t("recetor", "receiver") else t("recetores", "receivers")}")
+            if (live.ndi) chip("${live.receivers} ${if (live.receivers == 1) t("recetor", "receiver") else t("recetores", "receivers")}")
         }
         if (!compact) chip(live.source)
-        if (!compact) chip("${s.format.label} · ${s.height}p · %.0f fps".format(live.fps) + if (live.mbps > 0) " · %.1f Mbps".format(live.mbps) else "")
-        if (s.format != Format.FULL && !s.licensed && (!compact || up > HX_TRIAL_MS - 5 * 60_000)) {
+        if (!compact) chip("${if (live.ndi) s.format.label else "RTMP"} · ${s.height}p · %.0f fps".format(live.fps) + if (live.mbps > 0) " · %.1f Mbps".format(live.mbps) else "")
+        live.rtmp?.let { chip(rtmpText(it), fg = rtmpColor(it)); it.error?.let { m -> chip(m, fg = Color(0xFFFF6B6B)) } }
+        if (s.trial && (!compact || up > HX_TRIAL_MS - 5 * 60_000)) {
             val left = (HX_TRIAL_MS - up).coerceAtLeast(0)
             chip(if (left > 0) t("HX em teste: restam ", "HX trial: ") + clock(left) + t("", " left") else t("Limite do teste HX atingido", "HX trial limit reached"),
                 if (left < 5 * 60_000) Color(0xFFB45309) else Color.Black.copy(.6f))
         }
     } else {
-        chip("${s.format.label} · ${s.height}p${s.fps}")
+        chip((if (s.ndi) s.format.label + (if (s.rtmpOn) " + RTMP" else "") else "RTMP") + " · ${s.height}p${s.fps}")
         if (live.open) chip("${t("Captação", "Capture")} ${live.capture}", fg = Dim)
     }
     if (live.mic) Row(Modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(.6f)).padding(8.dp, 5.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {

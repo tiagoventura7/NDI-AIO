@@ -19,6 +19,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,19 +68,23 @@ fun SettingsScreen() {
             Text(t("Aparece como ", "Shown as ") + "${s.machine.trim().ifEmpty { "—" }} (${s.sourceName.trim()})", color = Dim, fontSize = 12.sp)
         }
         section(t("VÍDEO", "VIDEO")) {
-            choice(t("Formato", "Format"), Format.entries.map { it to it.label }, s.format) { v -> cam { it.copy(format = v) } }
-            Text(when (s.format) {
-                Format.FULL -> t("Máxima qualidade e mínimo atraso, sem limite de tempo. Usa cerca de 100 a 150 Mbps em 1080p: precisa de bom Wi-Fi ou de cabo de rede por USB-C.",
-                    "Best quality and lowest latency, no time limit. Uses roughly 100–150 Mbps at 1080p: needs good Wi-Fi or USB-C Ethernet.")
-                else -> t("Pouca largura de banda, ideal para Wi-Fi.", "Low bandwidth, ideal for Wi-Fi.") + if (s.licensed) "" else
-                    t(" Sem licença, o NDI limita cada emissão HX a 30 minutos.", " Without a licence, NDI limits each HX stream to 30 minutes.")
-            }, color = if (s.format != Format.FULL && !s.licensed) Color(0xFFF4A300) else Dim, fontSize = 12.sp, lineHeight = 16.sp)
+            choice(t("Saída", "Output"), listOf(1 to "NDI", 2 to "RTMP", 3 to "NDI + RTMP"), (if (s.ndi) 1 else 0) + (if (s.rtmpOn) 2 else 0)) { v -> cam { it.copy(ndi = v and 1 != 0, rtmpOn = v and 2 != 0) } }
+            if (s.ndi) {
+                choice(t("Formato NDI", "NDI format"), Format.entries.map { it to it.label }, s.format) { v -> cam { it.copy(format = v) } }
+                Text(when (s.format) {
+                    Format.FULL -> t("Máxima qualidade e mínimo atraso, sem limite de tempo. Usa cerca de 100 a 150 Mbps em 1080p: precisa de bom Wi-Fi ou de cabo de rede por USB-C.",
+                        "Best quality and lowest latency, no time limit. Uses roughly 100–150 Mbps at 1080p: needs good Wi-Fi or USB-C Ethernet.")
+                    else -> t("Pouca largura de banda, ideal para Wi-Fi.", "Low bandwidth, ideal for Wi-Fi.") + if (s.licensed) "" else
+                        t(" Sem licença, o NDI limita cada emissão HX a 30 minutos.", " Without a licence, NDI limits each HX stream to 30 minutes.")
+                }, color = if (s.format != Format.FULL && !s.licensed) Color(0xFFF4A300) else Dim, fontSize = 12.sp, lineHeight = 16.sp)
+            }
             choice(t("Resolução", "Resolution"), listOf(540, 720, 1080, 1440, 2160).map { it to if (it == 2160) "4K" else "${it}p" }, s.height) { v -> cam { it.copy(height = v) } }
             choice(t("Fotogramas por segundo", "Frame rate"), listOf(24, 25, 30, 50, 60).map { it to "$it" }, s.fps) { v -> cam { it.copy(fps = v) } }
-            if (s.format != Format.FULL) {
-                choice(t("Débito", "Bitrate"), listOf(0 to "Auto (%.0f Mbps)".format(s.copy(mbps = 0).bitrate / 1e6)) + listOf(5, 8, 12, 20, 35, 50).map { it to "$it Mbps" }, s.mbps) { v -> cam { it.copy(mbps = v) } }
+            if (s.ndi && s.format != Format.FULL) {
+                choice(t("Débito NDI", "NDI bitrate"), listOf(0 to "Auto (%.0f Mbps)".format(s.copy(mbps = 0).bitrate / 1e6)) + listOf(5, 8, 12, 20, 35, 50).map { it to "$it Mbps" }, s.mbps) { v -> cam { it.copy(mbps = v) } }
                 toggle(t("Enviar também proxy", "Also send proxy"), t("Imagem reduzida para multiviews e pré-visualizações", "Small image for multiviews and previews"), s.proxy) { v -> cam { it.copy(proxy = v) } }
             }
+            if (s.rtmpOn) RtmpOptions(s, free, { n, all, v, set -> choice(n, all, v, set = set) }, { n, v, h, x, set -> field(n, v, h, x, set) }, { n, d, v, set -> toggle(n, d, v, set = set) })
             choice(t("Rotação do ecrã", "Screen rotation"), listOf(0 to t("Automática", "Automatic"), 1 to t("Horizontal", "Landscape"), 2 to t("Vertical", "Portrait")), s.rotate, true) { v -> Store.edit { it.copy(rotate = v) } }
             toggle(t("Fixar a orientação durante a emissão", "Lock orientation while streaming"), t("Desligado: ao rodar o telemóvel, o vídeo passa de horizontal a vertical sem parar", "Off: rotating the phone switches the video between landscape and portrait without stopping"), s.rotateLock, true) { v -> Store.edit { it.copy(rotateLock = v) } }
             toggle(t("Estabilização digital", "Digital stabilisation"), t("Pode aumentar o atraso e recortar a imagem", "May add latency and crop the image"), s.stabilize) { v -> cam { it.copy(stabilize = v) } }
@@ -125,5 +132,41 @@ fun SettingsScreen() {
             Text("ndi.video", Modifier.clickable { uri.openUri("https://ndi.video/") }, Accent, fontSize = 13.sp)
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** Opções da saída RTMP, dentro da área do vídeo. */
+@Composable
+private fun RtmpOptions(s: Settings, free: Boolean, choice: @Composable (String, List<Pair<Any, String>>, Any, (Any) -> Unit) -> Unit,
+    field: @Composable (String, String, String, Boolean, (String) -> Unit) -> Unit, toggle: @Composable (String, String?, Boolean, (Boolean) -> Unit) -> Unit) {
+    val r = s.rtmp
+    fun set(f: (Rtmp) -> Rtmp) = Store.edit { it.copy(rtmp = f(it.rtmp)) }
+    val scope = rememberCoroutineScope()
+    var show by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var result by remember(r) { mutableStateOf<Pair<Boolean, String>?>(null) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Bg).padding(12.dp), Arrangement.spacedBy(12.dp)) {
+        Text(t("SAÍDA RTMP", "RTMP OUTPUT"), color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        choice(t("Serviço", "Service"), Service.entries.map { it to it.label }, r.service) { v -> set { it.copy(service = v as Service) } }
+        if (r.service == Service.CUSTOM) field(t("Endereço do servidor", "Server address"), r.url, "rtmp://192.168.1.50/live", false) { v -> set { it.copy(url = v) } }
+        else Text(r.service.url, color = Dim, fontSize = 12.sp)
+        key(show) { field(t("Chave da emissão", "Stream key"), r.key, "", !show) { v -> set { it.copy(key = v) } } }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (show) t("Esconder chave", "Hide key") else t("Mostrar chave", "Show key"), Modifier.clip(RoundedCornerShape(8.dp)).clickable { show = !show }.padding(4.dp, 8.dp), Accent, fontSize = 13.sp)
+            Spacer(Modifier.weight(1f))
+            OutlinedButton({
+                testing = true; result = null
+                scope.launch { val e = withContext(Dispatchers.IO) { RtmpOut.test(r) }; testing = false; result = if (e == null) true to t("Ligação aceite pelo servidor", "The server accepted the connection") else false to e }
+            }, enabled = free && !testing) { Text(if (testing) t("A testar…", "Testing…") else t("Testar ligação", "Test connection")) }
+        }
+        result?.let { (ok, m) -> Text(m, color = if (ok) Color(0xFF5BD75B) else Color(0xFFFF6B6B), fontSize = 13.sp) }
+        choice(t("Resolução RTMP", "RTMP resolution"), listOf(0 to t("Igual", "Same")) + listOf(540, 720, 1080).filter { it < s.height }.map { it to "${it}p" }, if (r.height < s.height) r.height else 0) { v -> set { it.copy(height = v as Int) } }
+        val h = if (r.height in 1 until s.height) r.height else s.height
+        choice(t("Débito do vídeo", "Video bitrate"), listOf(0 to "Auto (%.1f Mbps)".format(r.copy(kbps = 0).videoBps(h, s.fps) / 1e6)) + listOf(2500, 4000, 6000, 9000, 13000, 20000).map { it to "%.1f Mbps".format(it / 1e3).replace(".0 ", " ").replace(",0 ", " ") }, r.kbps) { v -> set { it.copy(kbps = v as Int) } }
+        choice(t("Débito do som", "Audio bitrate"), listOf(96, 128, 160, 192, 256).map { it to "$it kbps" }, r.audioKbps) { v -> set { it.copy(audioKbps = v as Int) } }
+        choice(t("Intervalo entre keyframes", "Keyframe interval"), listOf(1, 2, 4).map { it to "$it s" }, r.gop) { v -> set { it.copy(gop = v as Int) } }
+        toggle(t("Débito adaptativo", "Adaptive bitrate"), t("Baixa a qualidade quando a rede não aguenta, em vez de perder imagem", "Lowers quality when the network struggles instead of losing picture"), r.adaptive) { v -> set { it.copy(adaptive = v) } }
+        Text(t("Vídeo em H.264 e som em AAC a 48 kHz. Se a ligação cair, a app volta a ligar sozinha. A orientação fica a do início da emissão.",
+            "H.264 video and 48 kHz AAC audio. If the connection drops, the app reconnects by itself. The orientation stays as it was when the stream started."), color = Dim, fontSize = 12.sp, lineHeight = 16.sp)
     }
 }

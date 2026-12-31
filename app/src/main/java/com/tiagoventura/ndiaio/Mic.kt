@@ -69,13 +69,14 @@ class Mic(private val ctx: Context, private val device: AudioDeviceInfo?, privat
     @Volatile private var run = true
     @Volatile private var alive = true
     private var sender = 0L
+    private var tap: (((FloatArray, Int, Int, Int) -> Unit))? = null
     private val rec = open()
     val ok get() = rec != null && alive
     val name = if (inner != null) t("Som do telemóvel", "Phone sound") else device?.let { AudioDevices.label(it) } ?: t("Microfone do telemóvel", "Phone mic")
     private val thread = rec?.let { r -> Thread({ loop(r) }, "mic").apply { start() } }
 
-    /** Emissor NDI que recebe o som (0 = nenhum). */
-    fun route(h: Long) = synchronized(this) { sender = h }
+    /** Emissor NDI (0 = nenhum) e saída RTMP que recebem o som. */
+    fun route(h: Long, t: (((FloatArray, Int, Int, Int) -> Unit))? = null) = synchronized(this) { sender = h; tap = t }
 
     @SuppressLint("MissingPermission")
     private fun open(): AudioRecord? {
@@ -123,7 +124,7 @@ class Mic(private val ctx: Context, private val device: AudioDeviceInfo?, privat
                 peak = maxOf(peak, abs(x), abs(y))
             }
             level = maxOf(peak, level * 0.85f)
-            synchronized(this) { if (sender != 0L) Native.sendAudio(sender, out, f, 2, RATE) }
+            synchronized(this) { if (sender != 0L) Native.sendAudio(sender, out, f, 2, RATE); tap?.invoke(out, f, 2, RATE) }
         }
         alive = false
     }

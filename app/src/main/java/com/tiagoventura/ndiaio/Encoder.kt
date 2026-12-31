@@ -11,10 +11,14 @@ import android.view.Surface
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicLong
 
-/** Codificador H.264/HEVC por hardware, com entrada por Surface e saída direta para o NDI. */
+/**
+ * Codificador H.264/HEVC por hardware, com entrada por Surface. Cada pacote sai por [sink] (buffer, posição, tamanho,
+ * SPS/PPS nos keyframes, keyframe, tempo em µs), que devolve false se precisar de uma cópia do buffer.
+ */
 class Encoder(
-    private val sender: Long, private val hevc: Boolean, private val low: Boolean,
-    private val w: Int, private val h: Int, private val fps: Int, bitrate: Int,
+    private val tag: String, private val hevc: Boolean, private val w: Int, private val h: Int, private val fps: Int, bitrate: Int,
+    private val gop: Int, private val wantsKey: () -> Boolean,
+    private val sink: (ByteBuffer, Int, Int, ByteArray?, Boolean, Long) -> Boolean,
 ) {
     val bytes = AtomicLong(); val frames = AtomicLong()
     val surface: Surface
@@ -29,7 +33,7 @@ class Encoder(
             setInteger(MediaFormat.KEY_COLOR_FORMAT, COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, gop)
             if (tuned) {
                 setInteger(MediaFormat.KEY_BITRATE_MODE, android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
@@ -53,7 +57,7 @@ class Encoder(
         codec = c
         surface = c.createInputSurface()
         c.start()
-        thread = Thread({ drain() }, "enc-${if (low) "proxy" else "main"}").apply { start() }
+        thread = Thread({ drain() }, "enc-$tag").apply { start() }
     }
 
     private fun drain() {
@@ -62,7 +66,7 @@ class Encoder(
         try {
             while (run) {
                 // Há codificadores que ignoram o intervalo pedido: sem keyframes regulares, quem se liga a meio não vê nada.
-                if (Native.sendNeedsKeyframe(sender) || keyAt != 0L && System.nanoTime() - keyAt > 1_200_000_000) keyframe()
+                if (wantsKey() || keyAt != 0L && System.nanoTime() - keyAt > gop * 1_200_000_000L) keyframe()
                 val i = codec.dequeueOutputBuffer(info, 20_000)
                 if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     // SPS/PPS (e VPS) também vêm no formato; nem todos os codificadores os enviam num pacote à parte.
@@ -78,10 +82,9 @@ class Encoder(
                         extra = ByteArray(info.size).also { b.position(info.offset); b.get(it) }
                     } else {
                         val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 || isKey(b, info.offset, info.size)
-                        if (seen++ < 3) Log.i("NDI-AIO", "pacote ${if (low) "proxy" else "main"} ${codec.name} key=$key size=${info.size} extra=${extra?.size}")
+                        if (seen++ < 3) Log.i("NDI-AIO", "pacote $tag ${codec.name} key=$key size=${info.size} extra=${extra?.size}")
                         if (key) keyAt = System.nanoTime()
-                        fun send(x: ByteBuffer, at: Int) = Native.sendCompressed(sender, x, at, info.size, if (key) extra else null, hevc, low, key,
-                            info.presentationTimeUs, w, h, fps * 1000, 1000)
+                        fun send(x: ByteBuffer, at: Int) = sink(x, at, info.size, if (key) extra else null, key, info.presentationTimeUs)
                         if (copying || !send(b, info.offset)) {
                             if (!copying) Log.i("NDI-AIO", "buffer do codificador sem acesso direto: a copiar")
                             copying = true
@@ -112,11 +115,14 @@ class Encoder(
 
     private var lastKey = 0L
     private var keyAt = 0L
-    private fun keyframe() {
+    /** Muda o débito em andamento. */
+    fun bitrate(bps: Int) { runCatching { codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bps) }) } }
+
+    fun keyframe() {
         val now = System.nanoTime()
         if (now - lastKey < 250_000_000) return
         lastKey = now
-        codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+        runCatching { codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
     }
 
     fun stop() {

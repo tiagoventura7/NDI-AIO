@@ -81,43 +81,85 @@ def stream(tag, **p):
     tap("Câmara"); tap("Parar emissão"); time.sleep(2); shot(f"{tag}-7parado")
     check(f"{tag}: sem falhas", "FATAL" not in log())
 
-# ---- Atualização: uma versão antiga encontra a do GitHub, transfere-a e instala-a
-def ver(): m = re.search(r"versionName=(\S+)", adb("shell", f"dumpsys package {PKG}")); return m and m.group(1)
-print("\n===== atualização", flush=True)
-adb("uninstall", PKG); adb("install", "-g", "old.apk", t=200); adb("shell", f"cmd locale set-app-locales {PKG} --user 0 --locales pt-PT"); adb("shell", f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
-print("antes:", ver()); launch(); time.sleep(4); shot("u1-pergunta"); a = last(r"(atualização: .*)"); print(a)
-if a and "HTTP 403" in a: print("GitHub limitou os pedidos deste servidor: teste saltado")
-else:
-    check("atualização: pergunta ao abrir", "Queres atualizar" in ui())
-    adb("shell", "svc wifi enable"); tap("Atualizar"); time.sleep(12); shot("u2-instalar"); print(last(r"(instalador: .*)"))
-    check("atualização: transfere e chama o instalador", "instalador: -1" in log())
-    tap("Instalar", tries=1, must=False) or tap("Update", tries=2, must=False) or tap("Install", tries=2, must=False) or tap("Instalar", tries=2, must=False); time.sleep(12); check("atualização: instala", ver() not in (None, "0.0.9")); print("depois:", ver(), last(r"(instalador: .*)")); shot("u3-depois")
-adb("uninstall", PKG); print(adb("install", "-g", sys.argv[1], t=200)); adb("shell", f"cmd locale set-app-locales {PKG} --user 0 --locales pt-PT")
+# ---- RTMP: o PC faz de servidor (ffmpeg) e guarda o que recebe
+def serve(name, port=1935):
+    return sp.Popen(["ffmpeg", "-v", "error", "-y", "-listen", "1", "-i", f"rtmp://0.0.0.0:{port}/live/chave", "-c", "copy", f"/tmp/{name}.flv"], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+def got(name):
+    o = sh("ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_name,width,height,nb_read_frames,sample_rate,channels", "-of", "compact=p=0", f"/tmp/{name}.flv"); print(name, o)
+    sp.run(["ffmpeg", "-v", "error", "-y", "-i", f"/tmp/{name}.flv", "-vf", "select=gte(n\\,20)", "-frames:v", "1", f"shots/{name}.png"])
+    err = sp.run(["ffmpeg", "-v", "error", "-i", f"/tmp/{name}.flv", "-f", "null", "-"], capture_output=True, text=True).stderr; print("   erros ao descodificar:", err[:300] or "nenhum")
+    v = re.search(r"codec_name=h264.*?width=(\d+).*?height=(\d+).*?nb_read_frames=(\d+)", o); a = re.search(r"codec_name=aac.*?nb_read_frames=(\d+)", o)
+    return (int(v[1]), int(v[2]), int(v[3])) if v else None, int(a[1]) if a else 0
+def rprefs(**k):
+    x = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map>" + "".join(f'<int name="{a}" value="{v}"/>' if type(v) is int else f'<string name="{a}">{v}</string>' for a, v in k.items()) + "</map>"
+    open("/tmp/r.xml", "w").write(x); d = f"/data/data/{PKG}/shared_prefs"; adb("push", "/tmp/r.xml", "/data/local/tmp/r.xml")
+    adb("shell", f"mkdir -p {d}; cp /data/local/tmp/r.xml {d}/rtmp.xml; chown -R $(stat -c %u:%g /data/data/{PKG}) {d}; restorecon -R {d}")
+def rtmp_tests():
+    print("\n===== rtmp", flush=True); base = dict(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264")
+    launch(); tap("Definições", exact=True); time.sleep(1); shot("t0-ndi"); tap("NDI + RTMP", exact=True); time.sleep(1); shot("t1-saida")
+    adb("shell", "input swipe 500 1900 500 900 400"); time.sleep(1); shot("t2-opcoes"); adb("shell", "input swipe 500 1900 500 700 400"); time.sleep(1); shot("t3-opcoes")
+    # Só RTMP
+    prefs(ndi=False, rtmpOn=True, **base); rprefs(service="CUSTOM", url="rtmp://10.0.2.2/live", key="chave"); s = serve("rt1"); time.sleep(1)
+    launch(); tap("Iniciar emissão"); time.sleep(14); shot("t4-so-rtmp"); print(last(r"(NO AR .*)"), last(r"(rtmp .*)")); check("rtmp: ligado", "rtmp ligado" in log())
+    # Rodar a meio: o tamanho não muda
+    adb("emu", "rotate"); time.sleep(5); shot("t5-rodado")
+    for _ in range(3): adb("emu", "rotate"); time.sleep(2)
+    # Queda do servidor: volta a ligar sozinha
+    s.kill(); s.wait(); time.sleep(4); shot("t6-queda"); check("rtmp: avisa da queda", "a tentar de novo" in ui())
+    s = serve("rt2"); time.sleep(22); shot("t7-voltou"); tap("Parar emissão"); time.sleep(3); s.kill()
+    v, a = got("rt1"); check("rtmp: imagem no servidor", bool(v) and v[:2] == (720, 1280) and v[2] > 20, str(v)); check("rtmp: som no servidor", a > 200, str(a))
+    v, a = got("rt2"); check("rtmp: volta a ligar sozinha", bool(v) and v[2] > 10 and a > 50, f"{v} {a}")
+    # NDI e RTMP ao mesmo tempo, com um vídeo com som
+    prefs(ndi=True, rtmpOn=True, **base); rprefs(service="CUSTOM", url="rtmp://10.0.2.2/live/chave", key="", height=540); s = serve("rt3"); time.sleep(1)
+    launch(); tap("Iniciar emissão"); time.sleep(8); a_, b_ = host_recv("t8"); tap("Parar emissão"); time.sleep(3); s.kill()
+    v, a = got("rt3"); check("NDI + RTMP: NDI chega", "video " in b_); check("NDI + RTMP: RTMP chega a 540p", bool(v) and v[:2] == (540, 960) and v[2] > 20, str(v))
+    # Sem chave e com servidor desligado
+    rprefs(service="YOUTUBE", key=""); prefs(ndi=False, rtmpOn=True, **base); launch(); tap("Iniciar emissão"); time.sleep(2); shot("t9-sem-chave"); check("rtmp: avisa que falta a chave", "Falta o servidor" in ui())
+    rprefs(service="YOUTUBE", key="chave-invalida-de-teste"); prefs(ndi=False, rtmpOn=True, **base); launch(); tap("Definições", exact=True); adb("shell", "input swipe 500 1900 500 1100 400"); time.sleep(1)
+    if tap("Testar ligação", must=False): time.sleep(12); shot("t10-teste"); print("YouTube:", re.findall(r'text="([^"]*(?:servidor|segura|Endere)[^"]*)"', ui()))
+    adb("shell", f"rm -f /data/data/{PKG}/shared_prefs/rtmp.xml"); check("rtmp: sem falhas", "FATAL" not in log())
+rtmp_tests()
 
-# ---- Rodar durante a emissão, com a rotação automática do Android desligada
-print("\n===== rodar no ar", flush=True)
-prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264"); launch(); shot("r1-vertical"); tap("Iniciar emissão"); time.sleep(6)
-for k in range(4):
-    adb("emu", "rotate"); time.sleep(6); shot(f"r{k+2}-rodado"); print(k, last(r"(formato \d.*)"), adb("shell", "dumpsys window displays | grep -m1 -oE 'mCurrentRotation=\\S+|mRotation=\\S+'").strip())
-check("rodar no ar muda o formato", "formato 720x1280 -> 1280x720" in log() and "formato 1280x720 -> 720x1280" in log())
-adb("emu", "rotate"); time.sleep(5); a, b = host_recv("r9"); check("depois de rodar o PC recebe", "video " in a or "video " in b); print(b)
-for _ in range(3): adb("emu", "rotate"); time.sleep(3)
-tap("Parar emissão"); check("rodar: sem falhas", "FATAL" not in log())
+def antes():
+    # ---- Atualização: uma versão antiga encontra a do GitHub, transfere-a e instala-a
+    def ver(): m = re.search(r"versionName=(\S+)", adb("shell", f"dumpsys package {PKG}")); return m and m.group(1)
+    print("\n===== atualização", flush=True)
+    adb("uninstall", PKG); adb("install", "-g", "old.apk", t=200); adb("shell", f"cmd locale set-app-locales {PKG} --user 0 --locales pt-PT"); adb("shell", f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
+    print("antes:", ver()); launch(); time.sleep(4); shot("u1-pergunta"); a = last(r"(atualização: .*)"); print(a)
+    if a and "HTTP 403" in a: print("GitHub limitou os pedidos deste servidor: teste saltado")
+    else:
+        check("atualização: pergunta ao abrir", "Queres atualizar" in ui())
+        adb("shell", "svc wifi enable"); tap("Atualizar"); time.sleep(12); shot("u2-instalar"); print(last(r"(instalador: .*)"))
+        check("atualização: transfere e chama o instalador", "instalador: -1" in log())
+        tap("Instalar", tries=1, must=False) or tap("Update", tries=2, must=False) or tap("Install", tries=2, must=False) or tap("Instalar", tries=2, must=False); time.sleep(12); check("atualização: instala", ver() not in (None, "0.0.9")); print("depois:", ver(), last(r"(instalador: .*)")); shot("u3-depois")
+    adb("uninstall", PKG); print(adb("install", "-g", sys.argv[1], t=200)); adb("shell", f"cmd locale set-app-locales {PKG} --user 0 --locales pt-PT")
 
-# ---- Transmitir o ecrã
-print("\n===== ecrã", flush=True)
-adb("shell", f"appops set {PKG} PROJECT_MEDIA allow")
-def screen(tag, **p):
-    prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, **p); launch(); tap("Ecrã", exact=True); time.sleep(1); shot(f"{tag}-1"); tap("Transmitir ecrã por NDI"); time.sleep(3)
-    for n in ("Entire screen", "Start now", "Start", "Share screen", "Começar agora", "Iniciar agora"): tap(n, tries=1, must=False) if last(r"NO AR (.*)") is None else None
-    time.sleep(6); shot(f"{tag}-2noar"); print(last(r"(NO AR .*)"), last(r"(ecrã \d.*)"), last(r"(som: .*)"))
-    adb("shell", "am start -a android.settings.SETTINGS"); time.sleep(4); print(host_recv(tag)[1])
-    check(f"{tag}: envia o ecrã", (last(r"envio fps=([\d.,]+)") or "0").replace(",", ".") > "1", str(last(r"envio (.*)")))
-screen("e1", format="H264"); check("ecrã: som do telemóvel", "som: Som do telemóvel" in log() and "ok=true" in log())
-adb("shell", "settings put system accelerometer_rotation 1; am start -a android.settings.SETTINGS"); adb("emu", "rotate"); time.sleep(7); print(last(r"(ecrã \d+x.*)")); print(host_recv("e1r")[1]); 
-for _ in range(3): adb("emu", "rotate"); time.sleep(2)
-adb("shell", "settings put system accelerometer_rotation 0; settings put system user_rotation 0"); launch(); shot("e1-3"); tap("Câmara", exact=True); time.sleep(2); shot("e1-4camara")
-screen("e2", format="FULL", follow=True); check("ecrã: sem falhas", "FATAL" not in log())
+    # ---- Rodar durante a emissão, com a rotação automática do Android desligada
+    print("\n===== rodar no ar", flush=True)
+    prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264"); launch(); shot("r1-vertical"); tap("Iniciar emissão"); time.sleep(6)
+    for k in range(4):
+        adb("emu", "rotate"); time.sleep(6); shot(f"r{k+2}-rodado"); print(k, last(r"(formato \d.*)"), adb("shell", "dumpsys window displays | grep -m1 -oE 'mCurrentRotation=\\S+|mRotation=\\S+'").strip())
+    check("rodar no ar muda o formato", "formato 720x1280 -> 1280x720" in log() and "formato 1280x720 -> 720x1280" in log())
+    adb("emu", "rotate"); time.sleep(5); a, b = host_recv("r9"); check("depois de rodar o PC recebe", "video " in a or "video " in b); print(b)
+    for _ in range(3): adb("emu", "rotate"); time.sleep(3)
+    tap("Parar emissão"); check("rodar: sem falhas", "FATAL" not in log())
+
+    # ---- Transmitir o ecrã
+    print("\n===== ecrã", flush=True)
+    adb("shell", f"appops set {PKG} PROJECT_MEDIA allow")
+    def screen(tag, **p):
+        prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, **p); launch(); tap("Ecrã", exact=True); time.sleep(1); shot(f"{tag}-1"); tap("Transmitir ecrã por"); time.sleep(3)
+        for n in ("Entire screen", "Start now", "Start", "Share screen", "Começar agora", "Iniciar agora"): tap(n, tries=1, must=False) if last(r"NO AR (.*)") is None else None
+        time.sleep(6); shot(f"{tag}-2noar"); print(last(r"(NO AR .*)"), last(r"(ecrã \d.*)"), last(r"(som: .*)"))
+        adb("shell", "am start -a android.settings.SETTINGS"); time.sleep(4); print(host_recv(tag)[1])
+        check(f"{tag}: envia o ecrã", (last(r"envio fps=([\d.,]+)") or "0").replace(",", ".") > "1", str(last(r"envio (.*)")))
+    screen("e1", format="H264"); check("ecrã: som do telemóvel", "som: Som do telemóvel" in log() and "ok=true" in log())
+    adb("shell", "settings put system accelerometer_rotation 1; am start -a android.settings.SETTINGS"); adb("emu", "rotate"); time.sleep(7); print(last(r"(ecrã \d+x.*)")); print(host_recv("e1r")[1]); 
+    for _ in range(3): adb("emu", "rotate"); time.sleep(2)
+    adb("shell", "settings put system accelerometer_rotation 0; settings put system user_rotation 0"); launch(); shot("e1-3"); tap("Câmara", exact=True); time.sleep(2); shot("e1-4camara")
+    screen("e2", format="FULL", follow=True); check("ecrã: sem falhas", "FATAL" not in log())
+
+if "[rtmp]" not in os.environ.get("MSG", ""): antes()
 
 # ---- Vídeos
 print("\n===== vídeos", flush=True)
@@ -178,7 +220,7 @@ def resto():
     prefs(source="Camara", machine="S25-TESTE"); launch(); tap("Definições"); shot("def-1"); adb("shell", "input swipe 500 1800 500 400 300"); time.sleep(1); shot("def-2")
     for i in range(2): adb("shell", "input swipe 500 1800 500 300 200")
     time.sleep(1); shot("def-3")
-if "[videos]" not in os.environ.get("MSG", ""): resto()
+if not re.search(r"\[(videos|rtmp)\]", os.environ.get("MSG", "")): resto()
 send.kill(); print(open("send.log").read()[-300:])
 open("shots/log.txt", "w").write(log()[-400000:])
 import shutil

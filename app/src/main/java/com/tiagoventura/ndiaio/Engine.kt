@@ -55,7 +55,7 @@ data class Live(
     val live: Boolean = false, val since: Long = 0, val source: String = "", val receivers: Int = 0,
     val program: Boolean = false, val preview: Boolean = false, val fps: Float = 0f, val mbps: Float = 0f,
     val level: Float = 0f, val mic: Boolean = false, val micName: String = "", val micUsb: Boolean = false, val error: String? = null, val portrait: Boolean = false,
-    val kind: Kind = Kind.CAMERA, val size: String = "",
+    val kind: Kind = Kind.CAMERA, val size: String = "", val ndi: Boolean = true, val rtmp: RtmpState? = null,
 ) { val cam get() = cams.getOrNull(index) }
 
 /** Câmara → OpenGL → pré-visualização + NDI (HX por MediaCodec, ou UYVY para NDI High Bandwidth). */
@@ -486,6 +486,7 @@ object Engine {
     @Volatile private var mic: Mic? = null
     private var micFor: Any? = null
     private var audioTo = 0L
+    private var audioTap: (((FloatArray, Int, Int, Int) -> Unit))? = null
 
     /** Chamar quando muda a entrada, o ganho, os canais ou os aparelhos ligados. Pode trocar-se durante a emissão. */
     fun syncAudio() { ah.removeCallbacks(audioJob); ah.postDelayed(audioJob, 150) }
@@ -501,7 +502,7 @@ object Engine {
         if (!wanted || mic == null || mic?.ok != true || micFor != key) {
             mic?.stop(); mic = null; micFor = null
             if (wanted) {
-                mic = Mic(ctx, dev, if (inner != null) 0 else s.channels, inner).also { it.muted = controls.value.mute; it.route(audioTo) }; micFor = key
+                mic = Mic(ctx, dev, if (inner != null) 0 else s.channels, inner).also { it.muted = controls.value.mute; it.route(audioTo, audioTap) }; micFor = key
                 Log.i(TAG, "som: ${mic?.name} usb=${mic?.usb} ok=${mic?.ok} canais=${s.channels}")
             }
         }
@@ -524,6 +525,8 @@ object Engine {
     private class Output(val sender: Long, val s: Settings, val kind: Kind, val w: Int, val h: Int) {
         var main: Encoder? = null; var proxy: Encoder? = null; var reader: ImageReader? = null
         var hi: EGLSurface? = null; var lo: EGLSurface? = null
+        /** O RTMP mantém o mesmo tamanho do princípio ao fim, porque os serviços não aceitam mudanças a meio. */
+        var rtmp: RtmpOut? = null; var live: EGLSurface? = null
         val sent = AtomicLong()
         private var next = 0L; private var n = 0
         private val k = 640f / maxOf(w, h)
@@ -556,7 +559,18 @@ object Engine {
             else ext.draw(OES_TARGET, tex, matrix(w, h))
         }
 
+        /** Imagem inteira num quadro fixo; com o telemóvel rodado, a câmara fica com faixas pretas em vez de cortada. */
+        private fun framed(w: Int, h: Int) {
+            if (kind != Kind.CAMERA || (h > w) == portraitNow()) { image(w, h, false); return }
+            GLES30.glViewport(0, 0, w, h); GLES30.glClearColor(0f, 0f, 0f, 1f); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            val a = if (portraitNow()) 9f / 16 else 16f / 9
+            val vw = minOf(w.toFloat(), h * a).roundToInt(); val vh = minOf(h.toFloat(), w / a).roundToInt()
+            GLES30.glViewport((w - vw) / 2, (h - vh) / 2, vw, vh)
+            ext.draw(OES_TARGET, tex, matrix(vw, vh))
+        }
+
         fun draw(e: Egl, ts: Long) {
+            live?.let { val r = rtmp!!; e.current(it); framed(r.w, r.h); e.time(it, ts); e.swap(it) }
             hi?.let { e.current(it); image(w, h, reader != null); e.time(it, ts); e.swap(it) }
             lo?.let { if (n++ % each == 0) { e.current(it); image(lw, lh, false); e.time(it, ts); e.swap(it) } }
         }
@@ -581,7 +595,7 @@ object Engine {
         if (z.width == o.w && z.height == o.h) return@Runnable
         close(o, e)
         try {
-            out = build(o.sender, o.s, o.kind, z, e)
+            out = build(o.sender, o.s, o.kind, z, e).also { it.rtmp = o.rtmp; it.live = o.live }
             lastF = 0; lastB = 0
             state.update { it.copy(size = "${z.width}×${z.height}") }
             Log.i(TAG, "formato ${o.w}x${o.h} -> ${z.width}x${z.height}")
@@ -598,21 +612,30 @@ object Engine {
     private fun startNow(kind: Kind) {
         if (out != null) return
         val e = ensureGl(); val s = Store.now
-        if (!Ndi.acquire()) { fail("NDI: ${Ndi.error}"); return }
-        val h = Native.sendCreate(when (kind) {
-            Kind.CAMERA -> s.sourceName.trim().ifEmpty { "Camera" }; Kind.SCREEN -> t("Ecrã", "Screen"); Kind.VIDEO -> t("Vídeo", "Video")
-        }, s.groups.list())
-        if (h == 0L) { Ndi.release(); fail(t("Não foi possível criar a fonte NDI", "Could not create the NDI source")); return }
+        val name = when (kind) { Kind.CAMERA -> s.sourceName.trim().ifEmpty { "Camera" }; Kind.SCREEN -> t("Ecrã", "Screen"); Kind.VIDEO -> t("Vídeo", "Video") }
+        val target = if (s.rtmpOn) s.rtmp.target() ?: run { fail(RtmpOut.badAddress()); return } else null
+        if (s.ndi && !Ndi.acquire()) { fail("NDI: ${Ndi.error}"); return }
+        val h = if (s.ndi) Native.sendCreate(name, s.groups.list()) else 0L
+        if (s.ndi && h == 0L) { Ndi.release(); fail(t("Não foi possível criar a fonte NDI", "Could not create the NDI source")); return }
         val z = outSize(kind, s)
         val o = try { build(h, s, kind, z, e) } catch (x: Exception) {
             Log.w(TAG, "saída: $x")
-            Native.sendDestroy(h); Ndi.release()
+            if (h != 0L) { Native.sendDestroy(h); Ndi.release() }
             fail("${t("O telemóvel não suporta este formato", "This phone does not support this format")}: ${s.format.label} ${s.height}p${s.fps}")
             return
         }
+        if (target != null) try {
+            val q = if (s.rtmp.height in 1 until s.height) outSize(kind, s.copy(height = s.rtmp.height)) else z
+            o.rtmp = RtmpOut(s.rtmp, target, q.width, q.height, s.fps) { x -> state.update { if (it.live) it.copy(rtmp = x) else it } }
+            o.live = checkNotNull(e.window(o.rtmp!!.video.surface)) { "EGL" }
+        } catch (x: Exception) {
+            Log.w(TAG, "rtmp: $x"); free(o, e)
+            fail("${t("O telemóvel não suporta este formato", "This phone does not support this format")}: RTMP"); return
+        }
         out = o
-        if (kind == Kind.VIDEO) Player.route(h)
-        ah.post { audioTo = if (kind == Kind.VIDEO) 0 else h; mic?.route(audioTo); syncMic() }
+        val r = o.rtmp; val tap: ((FloatArray, Int, Int, Int) -> Unit)? = if (r != null) { p, n, c, f -> r.audio(p, n, c, f) } else null
+        if (kind == Kind.VIDEO) Player.route(h, tap)
+        ah.post { audioTo = if (kind == Kind.VIDEO) 0 else h; audioTap = if (kind == Kind.VIDEO) null else tap; mic?.route(audioTo, audioTap); syncMic() }
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ndiaio:live").apply { setReferenceCounted(false); acquire(12 * 3600_000L) }
         @Suppress("DEPRECATION")
@@ -621,9 +644,10 @@ object Engine {
             .apply { setReferenceCounted(false); runCatching { acquire() } }
         state.update {
             it.copy(live = true, kind = kind, size = "${z.width}×${z.height}", since = SystemClock.elapsedRealtime(), error = null,
-                source = String(Native.sendName(h)).substringBefore('\t'), fps = 0f, mbps = 0f)
+                source = if (h != 0L) String(Native.sendName(h)).substringBefore('\t') else name, fps = 0f, mbps = 0f,
+                ndi = s.ndi, rtmp = r?.let { RtmpState(service = s.rtmp.service.label, size = "${r.w}×${r.h}") })
         }
-        Log.i(TAG, "NO AR ${state.value.source} ${o.w}x${o.h} ${s.format}")
+        Log.i(TAG, "NO AR ${state.value.source} ${o.w}x${o.h} ${s.outputs} ${s.format}")
         StreamService.start(ctx)
         ticking()
         last = SystemClock.elapsedRealtime(); lastF = 0; lastB = 0
@@ -635,15 +659,15 @@ object Engine {
         private var i = 0
         override fun run() {
             val o = out ?: return
-            val x = Native.sendStatus(o.sender)
+            val x = if (o.sender != 0L) Native.sendStatus(o.sender) else 0
             val was = state.value.program
             state.update { it.copy(receivers = x and 0xffff, program = x shr 16 and 1 == 1, preview = x shr 17 and 1 == 1) }
             if (Store.now.tallyLight && was != state.value.program) ch.post { apply() }
             if (++i % 10 == 0) {
                 val now = SystemClock.elapsedRealtime(); val dt = (now - last) / 1000f
-                val f = o.main?.frames?.get() ?: o.sent.get()
+                val f = o.main?.frames?.get() ?: if (o.sender != 0L) o.sent.get() else o.rtmp?.video?.frames?.get() ?: 0L
                 val b = (o.main?.bytes?.get() ?: 0) + (o.proxy?.bytes?.get() ?: 0)
-                state.update { it.copy(fps = (f - lastF) / dt, mbps = (b - lastB) * 8 / dt / 1e6f) }
+                state.update { it.copy(fps = (f - lastF).coerceAtLeast(0) / dt, mbps = (b - lastB) * 8 / dt / 1e6f) }
                 last = now; lastF = f; lastB = b
                 if (i % 100 == 0 || i == 20 || i == 50) Log.i(TAG, "envio fps=%.1f mbps=%.1f recetores=%d".format(state.value.fps, state.value.mbps, state.value.receivers))
             }
@@ -654,6 +678,7 @@ object Engine {
     /** Cria os codificadores (HX) ou o leitor de imagem (High Bandwidth) para um tamanho. */
     private fun build(h: Long, s: Settings, kind: Kind, z: Size, e: Egl): Output {
         val o = Output(h, s, kind, z.width, z.height)
+        if (h == 0L) return o // só RTMP
         try {
             if (s.format == Format.FULL) {
                 o.reader = ImageReader.newInstance(o.w / 2, o.h, PixelFormat.RGBA_8888, 3).apply {
@@ -668,11 +693,11 @@ object Engine {
                 o.hi = e.window(o.reader!!.surface)
             } else {
                 val hevc = s.format == Format.HEVC
-                o.main = Encoder(h, hevc, false, o.w, o.h, s.fps, s.bitrate)
+                o.main = ndiEncoder(h, hevc, false, o.w, o.h, s.fps, s.bitrate)
                 o.hi = e.window(o.main!!.surface)
                 // A versão reduzida serve os recetores em baixa largura de banda (multiview, pré-visualização).
                 if (s.proxy) runCatching {
-                    o.proxy = Encoder(h, hevc, true, o.lw, o.lh, s.fps / o.each, 1_000_000)
+                    o.proxy = ndiEncoder(h, hevc, true, o.lw, o.lh, s.fps / o.each, 1_000_000)
                     o.lo = e.window(o.proxy!!.surface)
                 }.onFailure { Log.w(TAG, "proxy: $it") }
             }
@@ -680,6 +705,11 @@ object Engine {
             return o
         } catch (x: Exception) { close(o, e); throw x }
     }
+
+    private fun ndiEncoder(h: Long, hevc: Boolean, low: Boolean, w: Int, hh: Int, fps: Int, bps: Int) =
+        Encoder(if (low) "proxy" else "main", hevc, w, hh, fps, bps, 1, { Native.sendNeedsKeyframe(h) }) { b, off, size, extra, key, us ->
+            Native.sendCompressed(h, b, off, size, extra, hevc, low, key, us, w, hh, fps * 1000, 1000)
+        }
 
     private fun close(o: Output, e: Egl) {
         e.destroy(o.hi); e.destroy(o.lo); o.hi = null; o.lo = null
@@ -702,7 +732,7 @@ object Engine {
         if (o.kind == Kind.SCREEN) closeScreen()
         syncAudio()
         runCatching { wake?.release() }; runCatching { wifi?.release() }
-        state.update { it.copy(live = false, kind = Kind.CAMERA, receivers = 0, program = false, preview = false, fps = 0f, mbps = 0f, portrait = portraitNow()) }
+        state.update { it.copy(live = false, kind = Kind.CAMERA, receivers = 0, program = false, preview = false, fps = 0f, mbps = 0f, rtmp = null, portrait = portraitNow()) }
         if (Store.now.tallyLight) ch.post { apply() }
         if (service) StreamService.stop(ctx)
         ticking()
@@ -715,10 +745,11 @@ object Engine {
         Player.route(0)
         // O som deixa de usar o emissor antes de este ser destruído.
         val quiet = CountDownLatch(1)
-        ah.post { audioTo = 0; mic?.route(0); quiet.countDown() }
+        ah.post { audioTo = 0; audioTap = null; mic?.route(0); quiet.countDown() }
         quiet.await(3, TimeUnit.SECONDS)
         close(o, e)
-        Native.sendDestroy(o.sender)
-        Ndi.release()
+        e.destroy(o.live); o.live = null
+        o.rtmp?.stop(); o.rtmp = null
+        if (o.sender != 0L) { Native.sendDestroy(o.sender); Ndi.release() }
     }
 }

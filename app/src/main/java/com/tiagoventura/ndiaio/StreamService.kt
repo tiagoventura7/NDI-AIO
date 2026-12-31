@@ -31,7 +31,7 @@ class StreamService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, StreamService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, "live").setSmallIcon(R.drawable.ic_stat).setOngoing(true)
-            .setContentTitle(t("A emitir por NDI", "Streaming over NDI")).setContentText(Engine.state.value.source).setContentIntent(open)
+            .setContentTitle(t("A emitir por ", "Streaming over ") + Store.now.outputs).setContentText(Engine.state.value.source).setContentIntent(open)
             .addAction(Notification.Action.Builder(null, t("Parar", "Stop"), stop).build()).build()
         val s = Engine.state.value
         val kind = if (i?.action == SCREEN) Kind.SCREEN else if (s.live) s.kind else { stopSelf(); return START_NOT_STICKY }

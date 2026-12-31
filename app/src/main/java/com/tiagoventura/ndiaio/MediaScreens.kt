@@ -50,7 +50,7 @@ fun ScreenTab() {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(16.dp, 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(t("Transmitir ecrã", "Share screen"), Modifier.fillMaxWidth(), fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text(t("Envia por NDI tudo o que aparece no telemóvel, mesmo com outras apps abertas.", "Sends everything on the phone over NDI, even with other apps open."), Modifier.fillMaxWidth(), Dim, fontSize = 13.sp)
+        Text(t("Envia por ${s.outputs} tudo o que aparece no telemóvel, mesmo com outras apps abertas.", "Sends everything on the phone over ${s.outputs}, even with other apps open."), Modifier.fillMaxWidth(), Dim, fontSize = 13.sp)
         Spacer(Modifier.height(20.dp))
         if (on) LiveCard(live, s) else {
             Box(Modifier.size(112.dp).clip(CircleShape).background(Panel), Alignment.Center) { Icon(Icons.Rounded.ScreenShare, null, Modifier.size(52.dp), Accent) }
@@ -58,7 +58,7 @@ fun ScreenTab() {
         }
         live.error?.let { Text(it, Modifier.padding(top = 12.dp), Red, fontSize = 13.sp, textAlign = TextAlign.Center) }
         Spacer(Modifier.height(20.dp))
-        BigButton(on, t("Transmitir ecrã por NDI", "Share screen over NDI")) {
+        BigButton(on, t("Transmitir ecrã por ", "Share screen over ") + s.outputs) {
             if (on) Engine.stop() else {
                 if (live.live) Engine.stop()
                 ask.launch((ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).createScreenCaptureIntent())
@@ -112,9 +112,22 @@ fun LiveCard(live: Live, s: Settings) = Column(Modifier.fillMaxWidth().clip(Roun
         if (live.program || live.preview) Text(if (live.program) "PROGRAM" else "PREVIEW", Modifier.clip(RoundedCornerShape(6.dp)).background(if (live.program) Red else Green).padding(8.dp, 2.dp), Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
     }
     Text(live.source, fontWeight = FontWeight.SemiBold)
-    Text("${live.receivers} ${if (live.receivers == 1) t("recetor", "receiver") else t("recetores", "receivers")} · ${live.size} · %.0f fps".format(live.fps) + if (live.mbps > 0) " · %.1f Mbps".format(live.mbps) else "", color = Dim, fontSize = 13.sp)
-    if (s.format != Format.FULL && !s.licensed) Text(t("HX em teste: restam ", "HX trial, left: ") + clock((HX_TRIAL_MS - (now - live.since)).coerceAtLeast(0)), color = Color(0xFFF4A300), fontSize = 13.sp)
+    if (live.ndi) Text("${live.receivers} ${if (live.receivers == 1) t("recetor", "receiver") else t("recetores", "receivers")} · ${live.size} · %.0f fps".format(live.fps) + if (live.mbps > 0) " · %.1f Mbps".format(live.mbps) else "", color = Dim, fontSize = 13.sp)
+    live.rtmp?.let { RtmpLine(it) }
+    if (s.trial) Text(t("HX em teste: restam ", "HX trial, left: ") + clock((HX_TRIAL_MS - (now - live.since)).coerceAtLeast(0)), color = Color(0xFFF4A300), fontSize = 13.sp)
     if (live.mic || live.kind == Kind.VIDEO) Meter(live.level) else Text(t("Sem som", "No sound"), color = Dim, fontSize = 12.sp)
+}
+
+/** Estado da ligação RTMP numa linha. */
+fun rtmpText(r: RtmpState) = "RTMP · ${r.service} · " + when (r.phase) {
+    Phase.CONNECTING -> t("a ligar…", "connecting…"); Phase.LIVE -> t("ligado", "connected") + " · ${r.size} · %.1f Mbps".format(r.mbps); Phase.RETRY -> t("a tentar de novo…", "retrying…")
+}
+fun rtmpColor(r: RtmpState) = when (r.phase) { Phase.CONNECTING -> Color(0xFFF4A300); Phase.LIVE -> Color(0xFF5BD75B); Phase.RETRY -> Color(0xFFFF6B6B) }
+
+@Composable
+fun RtmpLine(r: RtmpState) = Column {
+    Text(rtmpText(r), color = rtmpColor(r), fontSize = 13.sp)
+    r.error?.let { Text(it, color = Color(0xFFFF6B6B), fontSize = 12.sp) }
 }
 
 /** Vídeos do telemóvel: lista, comandos e envio por NDI. */
@@ -172,7 +185,7 @@ fun VideoTab() {
             Spacer(Modifier.height(14.dp))
         }
         if (on) { LiveCard(live, s); Spacer(Modifier.height(12.dp)) }
-        BigButton(on, t("Emitir vídeo por NDI", "Send video over NDI"), on || (v.clips.isNotEmpty() && !live.live)) { if (on) Engine.stop() else Engine.startVideo() }
+        BigButton(on, t("Emitir vídeo por ", "Send video over ") + s.outputs, on || (v.clips.isNotEmpty() && !live.live)) { if (on) Engine.stop() else Engine.startVideo() }
         if (live.live && !on) Text(t("Pára a outra emissão para emitires vídeos.", "Stop the other stream to send videos."), Modifier.padding(top = 6.dp), Color(0xFFF4A300), fontSize = 12.sp)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

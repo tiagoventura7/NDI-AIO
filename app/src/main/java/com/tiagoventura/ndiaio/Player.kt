@@ -39,7 +39,7 @@ object Player {
     private val tap = Tap()
 
     fun init(c: Context) { ctx = c }
-    fun route(h: Long) = tap.route(h)
+    fun route(h: Long, t: (((FloatArray, Int, Int, Int) -> Unit))? = null) = tap.route(h, t)
 
     private fun player(): ExoPlayer = exo ?: ExoPlayer.Builder(ctx, object : DefaultRenderersFactory(ctx) {
         override fun buildAudioSink(c: Context, float: Boolean, params: Boolean): AudioSink? = super.buildAudioSink(c, float, params)?.let { Sink(it) }
@@ -121,14 +121,14 @@ object Player {
     private class Tap {
         class Block(val pts: Long, val pcm: FloatArray, val ch: Int, val rate: Int)
         private val q = ArrayDeque<Block>()
-        private var pos = Long.MIN_VALUE; private var posAt = 0L; private var sender = 0L
+        private var pos = Long.MIN_VALUE; private var posAt = 0L; private var sender = 0L; private var more: (((FloatArray, Int, Int, Int) -> Unit))? = null
         @Volatile var running = false
         init { Thread({ loop() }, "video-audio").apply { isDaemon = true; priority = Thread.MAX_PRIORITY }.start() }
 
         @Synchronized fun put(b: Block) { if (q.size > 400) q.poll(); q.add(b) }
         @Synchronized fun at(us: Long) { pos = us; posAt = System.nanoTime() }
         @Synchronized fun clear() { q.clear(); pos = Long.MIN_VALUE }
-        @Synchronized fun route(h: Long) { sender = h }
+        @Synchronized fun route(h: Long, t: (((FloatArray, Int, Int, Int) -> Unit))?) { sender = h; more = t }
 
         @Synchronized private fun step() {
             if (running && pos != Long.MIN_VALUE) {
@@ -140,6 +140,7 @@ object Player {
                     var peak = 0f; for (v in b.pcm) if (abs(v) > peak) peak = abs(v)
                     level = maxOf(peak, level * .8f)
                     if (sender != 0L) Native.sendAudio(sender, b.pcm, b.pcm.size / b.ch, b.ch, b.rate)
+                    more?.invoke(b.pcm, b.pcm.size / b.ch, b.ch, b.rate)
                 }
             } else level = 0f
         }

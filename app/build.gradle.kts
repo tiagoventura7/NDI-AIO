@@ -12,8 +12,8 @@ android {
         applicationId = "com.tiagoventura.ndiaio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         // -Pold: versão antiga de propósito, para testar a atualização
         if (project.hasProperty("old")) { versionCode = 1; versionName = "0.0.9" }
         ndk {
