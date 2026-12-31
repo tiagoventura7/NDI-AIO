@@ -1,0 +1,20 @@
+--------- beginning of main
+12-31 01:50:14.785  9278  9278 I NDI-AIO : entradas de som: [Microfone do telemóvel (baixo)]
+12-31 01:50:15.208  9278  9292 I NDI-AIO : câmara: 1 fotogramas, ecrã 0, sensor 90, matriz 0 -1 0 0 -1 0 0 0 0 0 1 0 1 1 0 1
+12-31 01:50:15.215  9278  9300 I NDI-AIO : atualização: instalada 0.4.0, no GitHub 0.3.0
+12-31 01:50:15.351  9278  9294 I NDI-AIO : som: Microfone do telemóvel usb=false ok=true canais=0
+12-31 01:51:17.916  9278  9292 I NDI-AIO : init 1 NDI SDK ANDROID 12:52:47 Feb 16 2024 5.6.1
+12-31 01:51:18.410  9278  9292 I NDI-AIO : NO AR S25-TESTE (Vídeo) 1280x720 NDI + RTMP H264
+12-31 01:51:18.689  9278  9824 I NDI-AIO : pacote rtmp c2.android.avc.encoder key=true size=30320 extra=32
+12-31 01:51:18.775  9278  9819 I NDI-AIO : pacote proxy c2.android.avc.encoder key=true size=10875 extra=32
+12-31 01:51:18.787  9278  9814 I NDI-AIO : pacote main c2.android.avc.encoder key=true size=30320 extra=32
+12-31 01:51:18.791  9278  9824 I NDI-AIO : pacote rtmp c2.android.avc.encoder key=false size=12160 extra=32
+12-31 01:51:18.862  9278  9819 I NDI-AIO : pacote proxy c2.android.avc.encoder key=false size=4062 extra=32
+12-31 01:51:18.912  9278  9814 I NDI-AIO : pacote main c2.android.avc.encoder key=false size=12160 extra=32
+12-31 01:51:18.922  9278  9824 I NDI-AIO : pacote rtmp c2.android.avc.encoder key=false size=54 extra=32
+12-31 01:51:18.932  9278  9819 I NDI-AIO : pacote proxy c2.android.avc.encoder key=false size=66 extra=32
+12-31 01:51:19.031  9278  9828 I NDI-AIO : rtmp ligado a 10.0.2.2 1280x720 2764 kbps
+12-31 01:51:19.224  9278  9814 I NDI-AIO : pacote main c2.android.avc.encoder key=false size=4987 extra=32
+12-31 01:51:25.649  9278  9292 I NDI-AIO : envio fps=3,1 mbps=0,3 recetores=1
+12-31 01:51:36.525  9278  9292 I NDI-AIO : envio fps=4,1 mbps=1,2 recetores=1
+12-31 01:51:57.235  9278  9292 I NDI-AIO : envio fps=3,0 mbps=0,4 recetores=0
