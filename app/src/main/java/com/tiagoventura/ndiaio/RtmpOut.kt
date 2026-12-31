@@ -170,21 +170,21 @@ class RtmpOut(private val r: Rtmp, private val target: RtmpTarget, val w: Int, v
 
         private fun work() {
             val pcm = ShortArray(FRAME * 2); val zero = ShortArray(FRAME * 2); val info = MediaCodec.BufferInfo()
-            var written = 0L; var late = 0
+            var written = 0L; var drift = 0.0
             while (run) {
-                // O relógio do som acompanha o do vídeo: se faltar som mete silêncio, se sobrar salta um bloco.
                 val due = (System.nanoTime() - t0) * RATE / 1_000_000_000
-                if (due - written > RATE * 6 / 10) {
-                    // O telemóvel não acompanhou: salta para a frente em vez de deixar o som atrás da imagem.
-                    synchronized(fifo) { fifo.clear(); head = 0; held = 0 }
-                    written = due - RATE / 10; late++
-                    if (late % 20 == 1) Log.w("NDI-AIO", "rtmp: som atrasado, acertado ($late)")
-                }
-                val block = when {
-                    take(pcm) -> if (written - due > RATE / 3) null else pcm
-                    due - written > RATE * 3 / 10 -> zero
-                    else -> { Thread.sleep(5); null }
-                }
+                var block: ShortArray? = null
+                if (take(pcm)) {
+                    // Hora a que este bloco foi captado: agora, menos o que ainda está à espera. Se o contador do som se
+                    // afastar dessa hora, acerta-se, para a imagem e o som nunca se desencontrarem.
+                    block = pcm
+                    val real = due - synchronized(fifo) { held } - FRAME; val err = real - written
+                    drift += (err - drift) * 0.05
+                    if (err > RATE * 15 / 100) { written = real; drift = 0.0 }
+                    else if (drift > RATE * 4 / 100) { written += drift.toLong(); drift = 0.0 }
+                    else if (drift < -RATE * 4 / 100) { block = null; drift += FRAME }
+                } else if (due - written > RATE * 3 / 10) block = zero // sem som: silêncio
+                else Thread.sleep(5)
                 if (block != null) {
                     var i = -1; var tries = 0
                     while (run && i < 0 && tries++ < 15) { i = codec.dequeueInputBuffer(20_000); if (i < 0) drain(info) }
@@ -211,7 +211,8 @@ class RtmpOut(private val r: Rtmp, private val target: RtmpTarget, val w: Int, v
                 }
                 codec.releaseOutputBuffer(o, false)
             }
-            }
+        }
+
         fun stop() { th.join(500); runCatching { codec.stop() }; codec.release() }
     }
 

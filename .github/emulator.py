@@ -167,7 +167,7 @@ for n in ("barras.mp4", "vertical.mp4"):
     adb("push", f"tools/{n}", f"/sdcard/Movies/{n}"); adb("shell", f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Movies/{n}"); adb("shell", f"content call --method scan_file --uri content://media --arg /sdcard/Movies/{n}")
 print(adb("shell", "content call --uri content://media/ --method scan_volume --arg external_primary")); time.sleep(20); q = adb("shell", "content query --uri content://media/external/video/media --projection _id:_display_name"); print(q)
 ids = re.findall(r"_id=(\d+), _display_name=(\S+)", q)
-prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264"); adb("logcat", "-c")
+prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264", rtmpOn=True); rprefs(service="CUSTOM", url="rtmp://10.0.2.2/live", key="chave"); adb("logcat", "-c")
 launch(); tap("Vídeos", exact=True); shot("v0-vazio")
 for n in ("barras.mp4", "vertical.mp4"):
     tap("Ficheiros", exact=True); time.sleep(3); shot("v0-" + n[:4]); tap(n, exact=True); time.sleep(4)
@@ -175,11 +175,20 @@ for n in ("barras.mp4", "vertical.mp4"):
     if m: adb("shell", f"input tap {int(m[1]) + 60} {int(m[2]) - 250}"); time.sleep(4) # Android 11: só a miniatura reage
 print("\n".join(l[33:300] for l in log().splitlines() if "vídeo:" in l))
 x = ui(); check("vídeos: na lista", "barras.mp4" in x and "vertical.mp4" in x); tap("Reproduzir", exact=True, tries=2, must=False); shot("v1-lista"); x = ui(); check("vídeos: a tocar", "Pausa" in x)
-tap("Emitir vídeo por NDI"); time.sleep(6); a, b = host_recv("v2"); print(last(r"(NO AR .*)")); check("vídeos: PC recebe imagem", "video " in b)
+srv = serve("rt4"); time.sleep(1); tap("Emitir vídeo por NDI"); time.sleep(6); a, b = host_recv("v2"); print(last(r"(NO AR .*)")); check("vídeos: PC recebe imagem", "video " in b)
 m = re.search(r"pico=([\d.]+)", a + b); check("vídeos: PC recebe som", bool(m) and max(map(float, re.findall(r"pico=([\d.]+)", a + b))) > 0.02, a[-160:])
 adb("emu", "rotate"); time.sleep(5); shot("v3-horizontal")
 for _ in range(3): adb("emu", "rotate"); time.sleep(2)
-tap("Parar emissão"); check("vídeos: sem falhas", "FATAL" not in log())
+tap("Parar emissão"); time.sleep(3); srv.kill(); print("rtmp:", got("rt4"))
+def times(kind):
+    f = ["-vf", "crop=iw/4:ih/2:iw/8:ih/4,blackdetect=d=0.2:pix_th=0.5", "-an"] if kind == "v" else ["-af", "silencedetect=n=-30dB:d=0.3", "-vn"]
+    e = sp.run(["ffmpeg", "-hide_banner", "-i", "/tmp/rt4.flv", *f, "-f", "null", "-"], capture_output=True, text=True).stderr
+    return [float(t) for t in re.findall(r"black_end:([\d.]+)" if kind == "v" else r"silence_end: ([\d.]+)", e)]
+if shutil.which("ffmpeg") and os.path.exists("/tmp/rt4.flv"):
+    f, s_ = times("v"), times("a"); d = sorted(min((y - z for z in f), key=abs) for y in s_) if f and s_ else []
+    print("clarões", f, "\napitos ", s_, "\ndiferença som-imagem (s):", [round(q, 3) for q in d])
+    if d: check("RTMP: som certo com a imagem", abs(d[len(d) // 2]) < 0.2, f"mediana {d[len(d)//2]:.3f} s")
+check("vídeos: sem falhas", "FATAL" not in log())
 
 def resto():
     stream("hx", format="H264")
