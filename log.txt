@@ -1,0 +1,7 @@
+--------- beginning of main
+--------- beginning of system
+--------- beginning of kernel
+12-31 01:49:04.356 12209 12209 I NDI-AIO : entradas de som: [Microfone do telemóvel (baixo)]
+12-31 01:49:04.849 12209 12235 I NDI-AIO : som: Microfone do telemóvel usb=false ok=true canais=0
+12-31 01:49:04.959 12209 12233 I NDI-AIO : câmara: 1 fotogramas, ecrã 0, sensor 90, matriz 0 -1 0 0 -1 0 0 0 0 0 1 0 1 1 0 1
+12-31 01:49:06.506 12209 12241 I NDI-AIO : atualização: instalada 0.4.0, no GitHub 0.3.0
