@@ -40,6 +40,15 @@ Funciona em qualquer telemóvel com Android 8 ou superior.
 
 ![Vídeos](docs/prints/videos.png)
 
+## Saída RTMP
+
+- Em *Definições → Vídeo → Saída* escolhe-se NDI, RTMP ou os dois ao mesmo tempo; funciona com a câmara, o ecrã e os vídeos
+- YouTube, Twitch, Facebook ou outro servidor RTMP/RTMPS, com botão para testar a ligação
+- Resolução própria, débito de vídeo e de som, intervalo entre keyframes e débito adaptativo
+- Vídeo H.264 e som AAC; volta a ligar sozinha se a rede falhar
+
+![Saída RTMP](docs/prints/rtmp.png)
+
 ## Fontes
 
 - Descoberta automática, por endereço IP ou por Discovery Server, com grupos

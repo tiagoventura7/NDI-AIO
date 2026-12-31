@@ -1,13 +1,13 @@
 **Novidades**
-- **Rodar o telemóvel roda a app**, mesmo com a rotação automática do Android desligada e durante a emissão. O vídeo passa de horizontal a vertical sem fechar a fonte NDI. Nas Definições podes escolher só horizontal, só vertical ou fixar a orientação enquanto emites.
-- **Transmitir ecrã:** novo separador que envia o ecrã do telemóvel por NDI, com o som do telemóvel ou do microfone.
-- **Vídeos:** novo separador para reproduzir vídeos do telemóvel e enviá-los por NDI com som. Tem lista, repetição e barra de tempo, e aceita vídeos partilhados de outras apps.
-- **Atualizações:** a app procura versões novas ao abrir e pergunta se queres atualizar. Também está em Definições, na área Acerca.
+- **Saída RTMP:** em Definições, na área do vídeo, escolhe entre NDI, RTMP ou NDI + RTMP. Serve para a câmara, o ecrã e os vídeos.
+- YouTube, Twitch, Facebook ou outro servidor (rtmp:// e rtmps://), com botão para testar a ligação.
+- Opções próprias: resolução, débito do vídeo e do som, intervalo entre keyframes e débito adaptativo.
+- Se a ligação cair, a app avisa e volta a ligar sozinha.
+- Só com RTMP não há limite de 30 minutos, porque esse limite é do NDI HX.
 
 **A saber**
-- Esta versão ainda se instala à mão. As seguintes já podem ser instaladas a partir da app.
-- Só se pode emitir uma coisa de cada vez: câmara, ecrã ou vídeo.
-- Vídeos protegidos, como os da Netflix, aparecem a preto na transmissão do ecrã.
-- Sem Vendor ID da Vizrt NDI, o NDI HX fica limitado a 30 minutos por emissão.
+- O RTMP mantém a orientação com que a emissão começou. Se rodares o telemóvel a meio, a imagem fica com faixas pretas.
+- A chave da emissão fica guardada só no telemóvel e não entra nas cópias de segurança.
+- NDI e RTMP ao mesmo tempo gastam mais bateria e aquecem mais o telemóvel.
 
 NDI® é uma marca registada da Vizrt NDI AB. https://ndi.video/
