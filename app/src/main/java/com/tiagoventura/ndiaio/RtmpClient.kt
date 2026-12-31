@@ -51,6 +51,8 @@ class RtmpClient(private val target: RtmpTarget) {
     @Volatile private var broken: IOException? = null
     @Volatile private var closed = false
     private var stream = 0
+    /** Até onde chegou a ligação, para explicar as falhas. */
+    var stage = "tcp"; private set
 
     fun connect(timeout: Int = 10_000) {
         val raw = Socket()
@@ -62,14 +64,15 @@ class RtmpClient(private val target: RtmpTarget) {
             val s = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, target.host, target.port, true) as SSLSocket
             // Um SSLSocket simples não confirma o nome do servidor: é preciso pedi-lo.
             s.sslParameters = s.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
-            s.startHandshake(); socket = s
+            stage = "tls"; s.startHandshake(); socket = s
         }
         input = DataInputStream(BufferedInputStream(socket.getInputStream()))
         output = BufferedOutputStream(socket.getOutputStream(), 64 * 1024)
-        handshake()
+        stage = "handshake"; handshake()
         socket.soTimeout = 0
         Thread({ read() }, "rtmp-read").apply { isDaemon = true }.start()
 
+        stage = "connect"
         control(1, OUT_CHUNK)
         command(3, 0, "connect", 1.0, linkedMapOf("app" to target.app, "type" to "nonprivate", "flashVer" to "FMLE/3.0 (compatible; NDI-AIO)", "tcUrl" to target.tcUrl))
         result(1.0, timeout)
@@ -77,13 +80,15 @@ class RtmpClient(private val target: RtmpTarget) {
         command(3, 0, "FCPublish", 3.0, null, target.key)
         command(3, 0, "createStream", 4.0, null)
         stream = (result(4.0, timeout).getOrNull(3) as? Double)?.toInt() ?: throw IOException("createStream")
+        stage = "publish"
         command(4, stream, "publish", 5.0, null, target.key, "live")
         val end = System.nanoTime() + timeout * 1_000_000L
         while (true) {
-            val r = next(end)
+            // Vários serviços, com uma chave errada, limitam-se a fechar a ligação neste ponto.
+            val r = try { next(end) } catch (e: IOException) { throw if (broken != null && e !is RtmpRefused) RtmpRefused("NetStream.Publish.Rejected (ligação fechada)") else e }
             if (r[0] == "onStatus") {
                 val info = r.getOrNull(3) as? Map<*, *>; val code = "${info?.get("code")}"
-                if (code == "NetStream.Publish.Start") break
+                if (code == "NetStream.Publish.Start") { stage = "live"; break }
                 if (info?.get("level") == "error") throw RtmpRefused("$code ${info["description"] ?: ""}".trim())
             }
         }

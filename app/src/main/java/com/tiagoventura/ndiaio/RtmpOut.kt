@@ -62,7 +62,7 @@ class RtmpOut(private val r: Rtmp, private val target: RtmpTarget, val w: Int, v
                 stream(c)
             } catch (e: Exception) {
                 if (run) {
-                    Log.w("NDI-AIO", "rtmp: ${e.javaClass.simpleName} ${e.message?.replace(target.key, "…")}")
+                    Log.w("NDI-AIO", "rtmp: ${c.stage} ${e.javaClass.simpleName} ${e.message?.replace(target.key, "…")}")
                     val m = describe(e)
                     set { it.copy(phase = Phase.RETRY, error = m, mbps = 0f) }
                 }

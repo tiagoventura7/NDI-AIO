@@ -29,6 +29,17 @@ jobs:
           gh release view "$T" >/dev/null 2>&1 || gh release create "$T" --prerelease --title "NDI-AIO ${T#v}" --notes ""
           gh release edit "$T" --prerelease --title "NDI-AIO ${T#v}" --notes-file docs/release-notes.md
           gh release upload "$T" out/*.apk --clobber
+  rtmp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: "!startsWith(github.ref, 'refs/tags/')"
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          which kotlinc ffmpeg || true
+          kotlinc app/src/main/java/com/tiagoventura/ndiaio/RtmpClient.kt tools/RtmpTest.kt -include-runtime -d t.jar 2>&1 | grep -E "error" || true
+          java -jar t.jar rtmps://a.rtmps.youtube.com/live2 rtmp://a.rtmp.youtube.com/live2 rtmp://live.twitch.tv/app rtmps://live-api-s.facebook.com:443/rtmp
+          for u in rtmps://a.rtmps.youtube.com/live2 rtmp://live.twitch.tv/app rtmps://live-api-s.facebook.com:443/rtmp; do echo "== ffmpeg $u"; timeout 25 ffmpeg -v verbose -re -f lavfi -i testsrc=s=640x360:r=30 -t 3 -c:v libx264 -pix_fmt yuv420p -f flv "$u/chave-invalida-de-teste" 2>&1 | grep -iE "rtmp|server|error|close|publish" | tail -8; done || true
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 55
