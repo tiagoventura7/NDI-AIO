@@ -170,37 +170,48 @@ class RtmpOut(private val r: Rtmp, private val target: RtmpTarget, val w: Int, v
 
         private fun work() {
             val pcm = ShortArray(FRAME * 2); val zero = ShortArray(FRAME * 2); val info = MediaCodec.BufferInfo()
-            var written = 0L
+            var written = 0L; var late = 0
             while (run) {
                 // O relógio do som acompanha o do vídeo: se faltar som mete silêncio, se sobrar salta um bloco.
                 val due = (System.nanoTime() - t0) * RATE / 1_000_000_000
+                if (due - written > RATE * 6 / 10) {
+                    // O telemóvel não acompanhou: salta para a frente em vez de deixar o som atrás da imagem.
+                    synchronized(fifo) { fifo.clear(); head = 0; held = 0 }
+                    written = due - RATE / 10; late++
+                    if (late % 20 == 1) Log.w("NDI-AIO", "rtmp: som atrasado, acertado ($late)")
+                }
                 val block = when {
                     take(pcm) -> if (written - due > RATE / 3) null else pcm
                     due - written > RATE * 3 / 10 -> zero
                     else -> { Thread.sleep(5); null }
                 }
                 if (block != null) {
-                    val i = codec.dequeueInputBuffer(20_000)
+                    var i = -1; var tries = 0
+                    while (run && i < 0 && tries++ < 15) { i = codec.dequeueInputBuffer(20_000); if (i < 0) drain(info) }
                     if (i >= 0) {
                         val b = codec.getInputBuffer(i)!!; b.clear(); b.order(java.nio.ByteOrder.nativeOrder()).asShortBuffer().put(block)
                         codec.queueInputBuffer(i, 0, FRAME * 4, t0 / 1000 + written * 1_000_000 / RATE, 0)
                         written += FRAME
                     }
                 }
-                while (true) {
-                    val o = codec.dequeueOutputBuffer(info, 0)
-                    if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { codec.outputFormat.getByteBuffer("csd-0")?.let { x -> config = ByteArray(x.remaining()).also { x.duplicate().get(it) } }; continue }
-                    if (o < 0) break
-                    val x = codec.getOutputBuffer(o)!!
-                    if (info.size > 0) {
-                        val a = ByteArray(info.size); x.position(info.offset); x.get(a)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) config = a
-                        else push(Pkt(false, false, info.presentationTimeUs, Flv.aac(a)))
-                    }
-                    codec.releaseOutputBuffer(o, false)
-                }
+                drain(info)
             }
         }
+
+        private fun drain(info: MediaCodec.BufferInfo) {
+            while (true) {
+                val o = codec.dequeueOutputBuffer(info, 0)
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { codec.outputFormat.getByteBuffer("csd-0")?.let { x -> config = ByteArray(x.remaining()).also { x.duplicate().get(it) } }; continue }
+                if (o < 0) break
+                val x = codec.getOutputBuffer(o)!!
+                if (info.size > 0) {
+                    val a = ByteArray(info.size); x.position(info.offset); x.get(a)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) config = a
+                    else push(Pkt(false, false, info.presentationTimeUs, Flv.aac(a)))
+                }
+                codec.releaseOutputBuffer(o, false)
+            }
+            }
         fun stop() { th.join(500); runCatching { codec.stop() }; codec.release() }
     }
 

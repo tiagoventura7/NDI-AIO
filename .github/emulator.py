@@ -115,7 +115,7 @@ def rtmp_tests():
     v, a = got("rt3"); check("NDI + RTMP: NDI chega", "video " in b_); check("NDI + RTMP: RTMP chega a 540p", bool(v) and v[:2] == (540, 960) and v[2] > 20, str(v))
     # Sem chave e com servidor desligado
     rprefs(service="YOUTUBE", key=""); prefs(ndi=False, rtmpOn=True, **base); launch(); tap("Iniciar emissão"); time.sleep(2); shot("t9-sem-chave"); check("rtmp: avisa que falta a chave", "Falta o servidor" in ui())
-    rprefs(service="YOUTUBE", key="chave-invalida-de-teste"); prefs(ndi=False, rtmpOn=True, **base); launch(); tap("Definições", exact=True); adb("shell", "input swipe 500 1900 500 1100 400"); time.sleep(1)
+    rprefs(service="YOUTUBE", key="chave-invalida-de-teste"); prefs(ndi=False, rtmpOn=True, **base); launch(); tap("Definições", exact=True); adb("shell", "input swipe 500 1900 500 700 400"); time.sleep(1); adb("shell", "input swipe 500 1500 500 1000 400"); time.sleep(1)
     if tap("Testar ligação", must=False): time.sleep(12); shot("t10-teste"); print("YouTube:", re.findall(r'text="([^"]*(?:servidor|segura|Endere)[^"]*)"', ui()))
     adb("shell", f"rm -f /data/data/{PKG}/shared_prefs/rtmp.xml"); check("rtmp: sem falhas", "FATAL" not in log())
 rtmp_tests()
@@ -165,7 +165,7 @@ if "[rtmp]" not in os.environ.get("MSG", ""): antes()
 print("\n===== vídeos", flush=True)
 for n in ("barras.mp4", "vertical.mp4"):
     adb("push", f"tools/{n}", f"/sdcard/Movies/{n}"); adb("shell", f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Movies/{n}"); adb("shell", f"content call --method scan_file --uri content://media --arg /sdcard/Movies/{n}")
-print(adb("shell", "content call --uri content://media/ --method scan_volume --arg external_primary")); time.sleep(6); q = adb("shell", "content query --uri content://media/external/video/media --projection _id:_display_name"); print(q)
+print(adb("shell", "content call --uri content://media/ --method scan_volume --arg external_primary")); time.sleep(20); q = adb("shell", "content query --uri content://media/external/video/media --projection _id:_display_name"); print(q)
 ids = re.findall(r"_id=(\d+), _display_name=(\S+)", q)
 prefs(source="Camara", machine="S25-TESTE", height=720, fps=30, format="H264"); adb("logcat", "-c")
 launch(); tap("Vídeos", exact=True); shot("v0-vazio")

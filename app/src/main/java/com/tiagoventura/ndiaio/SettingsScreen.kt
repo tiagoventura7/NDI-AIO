@@ -58,7 +58,7 @@ fun SettingsScreen() {
     }
     fun cam(f: (Settings) -> Settings) { Store.edit(f) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().imePadding().padding(16.dp, 12.dp)) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp, 12.dp)) {
         Text(t("Definições", "Settings"), fontSize = 24.sp, fontWeight = FontWeight.Bold)
         if (!free) Text(t("Para a emissão para alterar o vídeo e a rede.", "Stop streaming to change video and network."), color = Color(0xFFF4A300), fontSize = 13.sp)
 
