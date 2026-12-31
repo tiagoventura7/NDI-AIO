@@ -24,7 +24,7 @@ class RtmpOut(private val r: Rtmp, private val target: RtmpTarget, val w: Int, v
     @Volatile private var avc: ByteArray? = null
     private val sent = AtomicLong()
     private var state = RtmpState(service = r.service.label, size = "${w}×$h")
-    val video = Encoder("rtmp", false, w, h, fps, top, r.gop, { false }) { b, off, size, extra, key, us ->
+    val video: Encoder = Encoder("rtmp", false, w, h, fps, top, r.gop, { false }) { b, off, size, extra, key, us ->
         if (key && extra != null) avc = Flv.avcHeader(extra)
         val a = ByteArray(size); val d = b.duplicate(); d.limit(off + size); d.position(off); d.get(a)
         push(Pkt(true, key, us, Flv.avc(a, key)))
